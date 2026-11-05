@@ -1,0 +1,9 @@
+{
+  "directContextChars": 15000,
+  "toolArgumentChars": 350,
+  "toolReplyChars": 800,
+  "toolDefinitionChars": 700,
+  "expectedAdditionalCallChars": 250,
+  "complexity": 4,
+  "minimumSavingRatio": 0.35
+}

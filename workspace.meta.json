@@ -1,0 +1,7 @@
+{
+  "$schema": "https://workspace.sasanoha.dev/schema/meta/v1",
+  "kind": "workspace",
+  "label": "Parallel Engine",
+  "description": "P0: GPT-6 Highへの入力削減とローカル分業の共通実行基盤",
+  "schema": 1
+}

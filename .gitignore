@@ -1,0 +1,5 @@
+.parallel-state/
+node_modules/
+dist/
+*.log
+.env

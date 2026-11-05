@@ -1,0 +1,29 @@
+{
+  "id": "demo-errors",
+  "goal": "Find key defects in the bounded test logs",
+  "maxReceiptChars": 500,
+  "evidenceMode": "local",
+  "steps": [
+    {
+      "id": "typescript",
+      "kind": "extract",
+      "input": "npm run check\nsrc/app.ts:42 ERROR TS2322: Type mismatch\nTS INFO checked line 0\nTS INFO checked line 1\nTS INFO checked line 2\nTS INFO checked line 3\nTS INFO checked line 4\nTS INFO checked line 5\nTS INFO checked line 6\nTS INFO checked line 7\nTS INFO checked line 8\nTS INFO checked line 9\nTS INFO checked line 10\nTS INFO checked line 11\nTS INFO checked line 12\nTS INFO checked line 13\nTS INFO checked line 14\nTS INFO checked line 15\nTS INFO checked line 16\nTS INFO checked line 17\nTS INFO checked line 18\nTS INFO checked line 19\nTS INFO checked line 20\nTS INFO checked line 21\nTS INFO checked line 22\nTS INFO checked line 23\nTS INFO checked line 24\nTS INFO checked line 25\nTS INFO checked line 26\nTS INFO checked line 27\nTS INFO checked line 28\nTS INFO checked line 29\nTS INFO checked line 30\nTS INFO checked line 31\nTS INFO checked line 32\nTS INFO checked line 33\nTS INFO checked line 34\nTS INFO checked line 35\nTS INFO checked line 36\nTS INFO checked line 37\nTS INFO checked line 38\nTS INFO checked line 39\nTS INFO checked line 40\nTS INFO checked line 41\nTS INFO checked line 42\nTS INFO checked line 43\nTS INFO checked line 44\nTS INFO checked line 45\nTS INFO checked line 46\nTS INFO checked line 47\nTS INFO checked line 48\nTS INFO checked line 49\nTS INFO checked line 50\nTS INFO checked line 51\nTS INFO checked line 52\nTS INFO checked line 53\nTS INFO checked line 54\nTS INFO checked line 55\nTS INFO checked line 56\nTS INFO checked line 57\nTS INFO checked line 58\nTS INFO checked line 59\nTS INFO checked line 60\nTS INFO checked line 61\nTS INFO checked line 62\nTS INFO checked line 63\nTS INFO checked line 64\nTS INFO checked line 65\nTS INFO checked line 66\nTS INFO checked line 67\nTS INFO checked line 68\nTS INFO checked line 69\nTS INFO checked line 70\nTS INFO checked line 71\nTS INFO checked line 72\nTS INFO checked line 73\nTS INFO checked line 74\nTS INFO checked line 75\nTS INFO checked line 76\nTS INFO checked line 77\nTS INFO checked line 78\nTS INFO checked line 79\nTS INFO checked line 80\nTS INFO checked line 81\nTS INFO checked line 82\nTS INFO checked line 83\nTS INFO checked line 84\nTS INFO checked line 85\nTS INFO checked line 86\nTS INFO checked line 87\nTS INFO checked line 88\nTS INFO checked line 89\nTS INFO checked line 90\nTS INFO checked line 91\nTS INFO checked line 92\nTS INFO checked line 93\nTS INFO checked line 94\nTS INFO checked line 95\nTS INFO checked line 96\nTS INFO checked line 97\nTS INFO checked line 98\nTS INFO checked line 99",
+      "maxOutputChars": 200
+    },
+    {
+      "id": "tests",
+      "kind": "extract",
+      "input": "node --test\ntests/api.test.ts:7 FAIL expected 200 got 500\nINFO passed case 0\nINFO passed case 1\nINFO passed case 2\nINFO passed case 3\nINFO passed case 4\nINFO passed case 5\nINFO passed case 6\nINFO passed case 7\nINFO passed case 8\nINFO passed case 9\nINFO passed case 10\nINFO passed case 11\nINFO passed case 12\nINFO passed case 13\nINFO passed case 14\nINFO passed case 15\nINFO passed case 16\nINFO passed case 17\nINFO passed case 18\nINFO passed case 19\nINFO passed case 20\nINFO passed case 21\nINFO passed case 22\nINFO passed case 23\nINFO passed case 24\nINFO passed case 25\nINFO passed case 26\nINFO passed case 27\nINFO passed case 28\nINFO passed case 29\nINFO passed case 30\nINFO passed case 31\nINFO passed case 32\nINFO passed case 33\nINFO passed case 34\nINFO passed case 35\nINFO passed case 36\nINFO passed case 37\nINFO passed case 38\nINFO passed case 39\nINFO passed case 40\nINFO passed case 41\nINFO passed case 42\nINFO passed case 43\nINFO passed case 44\nINFO passed case 45\nINFO passed case 46\nINFO passed case 47\nINFO passed case 48\nINFO passed case 49\nINFO passed case 50\nINFO passed case 51\nINFO passed case 52\nINFO passed case 53\nINFO passed case 54\nINFO passed case 55\nINFO passed case 56\nINFO passed case 57\nINFO passed case 58\nINFO passed case 59\nINFO passed case 60\nINFO passed case 61\nINFO passed case 62\nINFO passed case 63\nINFO passed case 64\nINFO passed case 65\nINFO passed case 66\nINFO passed case 67\nINFO passed case 68\nINFO passed case 69\nINFO passed case 70\nINFO passed case 71\nINFO passed case 72\nINFO passed case 73\nINFO passed case 74\nINFO passed case 75\nINFO passed case 76\nINFO passed case 77\nINFO passed case 78\nINFO passed case 79\nINFO passed case 80\nINFO passed case 81\nINFO passed case 82\nINFO passed case 83\nINFO passed case 84\nINFO passed case 85\nINFO passed case 86\nINFO passed case 87\nINFO passed case 88\nINFO passed case 89\nINFO passed case 90\nINFO passed case 91\nINFO passed case 92\nINFO passed case 93\nINFO passed case 94\nINFO passed case 95\nINFO passed case 96\nINFO passed case 97\nINFO passed case 98\nINFO passed case 99",
+      "maxOutputChars": 200
+    },
+    {
+      "id": "summary",
+      "kind": "merge",
+      "dependsOn": [
+        "typescript",
+        "tests"
+      ],
+      "maxOutputChars": 370
+    }
+  ]
+}
