@@ -7,6 +7,10 @@ export interface DelegationEstimate {
   toolArgumentChars: number;
   toolReplyChars: number;
   toolDefinitionChars?: number;
+  /** How many requests carry the exposed tool definitions during the evaluation window. */
+  expectedConversationTurns?: number;
+  /** Number of uses that share the tool-definition overhead. */
+  expectedDelegatedCalls?: number;
   expectedAdditionalCallChars?: number;
   complexity: 1 | 2 | 3 | 4 | 5;
   minimumSavingRatio?: number;
@@ -23,9 +27,16 @@ export function decideDelegation(value: DelegationEstimate): DelegationDecision 
     if (!Number.isFinite(v) || v<0) throw new Error("invalid character estimate");
   }
   if(!Number.isInteger(complexity)||complexity<1||complexity>5)throw new Error("invalid complexity");
+  const turns=value.expectedConversationTurns??1;
+  const calls=value.expectedDelegatedCalls??1;
+  if(!Number.isInteger(turns)||turns<1||!Number.isInteger(calls)||calls<1)
+    throw new Error("invalid conversation amortization assumptions");
   const minimum=value.minimumSavingRatio??0.35;
   if(!Number.isFinite(minimum)||minimum<0||minimum>=1)throw new Error("invalid saving threshold");
-  const projected=toolArgumentChars+toolReplyChars+(value.toolDefinitionChars??0)+(value.expectedAdditionalCallChars??0);
+  // Full schema can be exposed on multiple turns, but several calls share it.
+  // This is a CHARACTER proxy, not a claim about the host's actual caching.
+  const amortizedDefinition=(value.toolDefinitionChars??0)*turns/calls;
+  const projected=toolArgumentChars+toolReplyChars+amortizedDefinition+(value.expectedAdditionalCallChars??0);
   const ratio=directContextChars>0?(directContextChars-projected)/directContextChars:-1;
   const recommend=ratio>=minimum && (complexity>=3 || directContextChars>=2000);
   return {

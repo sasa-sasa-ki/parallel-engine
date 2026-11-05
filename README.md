@@ -45,3 +45,26 @@ ChatGPTのMCP/Plugin連携は、`submit / status / receipt / evidence` の最少
 ## MCPを呼ぶ前の代理指標
 
 `node src/cli.ts estimate examples/cost-estimate.json` で、直接投入予定の文字量と、ツール引数・返答・定義の概算からMCPを呼ぶ価値を判定する。**ChatGPTの課金枠や内部推論トークンを計測するものではない**。小さな処理は原則そのまま扱い、MCP接続は正式なA/B測定後に検討する。
+
+## 2026-11-05 ささのはクロスレビュー修正（0.1.1）
+
+- **日本語推定**: `src/tokens.ts` の言語認識proxyを採用。一律chars/4を廃止。ただし**未校正**であり、GPT-6 Highの実トークン数ではない。`node src/cli.ts calibrate <samples.json>` のmeasuredTokensは対象トークナイザーの実計測値を使う。
+- **ローカル入力取得**: `inputRef: "relative/path"` を追加。`PARALLEL_SOURCE_ROOT` に絶対パスで明示した範囲のみNode側で取得。`realpath`でシンボリックリンク範囲逸脱を拒否し、ファイルは256KiBまで。現在は単一の許可ルートに限定し、workspace-coreでの複数workspace・git diff読取は未実装。
+- **同時推論枠**: Semaphoreは解放時に待機者へ直接スロットを引継ぐ。DAGは完了次第後続処理を開始する非wave方式に変更。
+- **診断圧縮**: 完全一致重複を`×N`に集約し、重大エラーを警告より優先。長い行は先頭・末尾を保持。圧縮はロスレスではないため、必要ならevidenceへ遡る。
+- **状態確認**: `status` は短い投影のみ。`evidence <id> [offset] [length]` で範囲指定（1回最大5000文字）。切詰め前の推論出力も`evidenceMode: "local"`時のみローカル保持。
+- **再開**: `resume <packet.json>` は明示呼出のみ。`running-unconfirmed`のチェックポイントとパケットhashの一致を要求し、成功済みのステップを再利用する。再開後は`inputMetricsPartial`で過去の計測欠落を示す。
+- **MCP費用**: `expectedConversationTurns` / `expectedDelegatedCalls` でツール定義の文字量償却を見積もる。ChatGPTの実コストは未測定。
+- **Role**: 共通`PARALLEL_OLLAMA_MODEL`のほか`PARALLEL_OLLAMA_MODEL_FAST`等の役割別設定を許す。
+
+ローカルsourceの利用例（PowerShell。読取rootは対象範囲へ限定）:
+
+~~~powershell
+$env:PARALLEL_SOURCE_ROOT = 'D:\@main\@workspaces\parallel-engine'
+node src/cli.ts run examples/local-source.json
+node src/cli.ts status local-source-demo
+# 同じpacketで未確定checkpointがある場合だけ:
+node src/cli.ts resume examples/local-source.json
+~~~
+
+**未実装**: 実トークナイザーによる日本語校正、workspace-core/Pipeworkへのsource adapter、正本のbyte-stable digest・差分投影、evidence保持期限管理、実ローカルLLMのGPU負荷評価、MCP定義のA/B計測。ChatGPT共有枠削減率の実測はまだない。

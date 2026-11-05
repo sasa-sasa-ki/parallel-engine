@@ -1,0 +1,14 @@
+{
+  "id": "local-source-demo",
+  "goal": "Local-only source lookup (do not send the README to the upstream conversation)",
+  "maxReceiptChars": 320,
+  "evidenceMode": "none",
+  "steps": [
+    {
+      "id": "readme",
+      "kind": "extract",
+      "inputRef": "README.md",
+      "maxOutputChars": 240
+    }
+  ]
+}

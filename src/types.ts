@@ -6,6 +6,7 @@ export interface StepSpec {
   kind: StepKind;
   role?: Role;
   input?: string;
+  inputRef?: string;
   instruction?: string;
   dependsOn?: string[];
   maxOutputChars?: number;
@@ -22,6 +23,8 @@ export interface StepOutput {
   ok: boolean;
   text: string;
   evidenceId?: string;
+  outputEvidenceId?: string;
+  sourceDigest?: string;
   originalChars: number;
   error?: string;
 }
@@ -37,7 +40,10 @@ export interface Receipt {
   returnedChars: number;
   estimatedInputTokens: number;
   estimatedReturnedTokens: number;
+  tokenEstimateMethod?: "language-aware-uncalibrated-v1";
   durationMs: number;
+  resumed?: boolean;
+  inputMetricsPartial?: boolean;
 }
 export interface InferenceProvider {
   infer(input: { prompt: string; role: Role; maxOutputChars: number }): Promise<string>;
@@ -46,6 +52,7 @@ export interface EngineOptions {
   inferenceSlots?: number;
   logicalAgents?: number;
   provider?: InferenceProvider;
-  onCheckpoint?: (completed: StepOutput[]) => Promise<void>;
+  resolveInput?: (ref: string) => Promise<string>;
+  onCheckpoint?: (completed: StepOutput[], fingerprint: string) => Promise<void>;
   onEvidence?: (id: string, content: string) => Promise<void>;
 }

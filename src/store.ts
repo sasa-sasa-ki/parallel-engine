@@ -16,8 +16,8 @@ export class LocalStore {
     await writeFile(temp,JSON.stringify(content),{encoding:"utf8",flag:"wx"});
     await rename(temp,file);
   }
-  async checkpoint(id:string,steps:StepOutput[]):Promise<void>{
-    await this.save("task-"+id,{status:"running-unconfirmed",completed:steps,updatedAt:new Date().toISOString()});
+  async checkpoint(id:string,steps:StepOutput[],fingerprint?:string):Promise<void>{
+    await this.save("task-"+id,{status:"running-unconfirmed",fingerprint,completed:steps,updatedAt:new Date().toISOString()});
   }
   async receipt(receipt:Receipt):Promise<void>{
     await this.save("task-"+receipt.packetId,{status:receipt.status,receipt,updatedAt:new Date().toISOString()});
