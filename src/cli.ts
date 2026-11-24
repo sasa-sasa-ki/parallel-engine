@@ -5,6 +5,7 @@ import { limit } from "./compress.ts";
 import { ParallelEngine, packetFingerprint } from "./engine.ts";
 import { LocalStore } from "./store.ts";
 import { OllamaProvider } from "./providers.ts";
+import { configuredBridge } from "./bridge-provider.ts";
 import { decideDelegation } from "./cost.ts";
 import type { Role, WorkPacket } from "./types.ts";
 
@@ -27,8 +28,10 @@ async function main():Promise<void>{
     if(operation==="resume" && (!prior||prior.status!=="running-unconfirmed"||prior.fingerprint!==packetFingerprint(packet)))
       throw new Error("no matching unconfirmed checkpoint; resume denied");
     const recovered=operation==="resume"?(prior!.completed||[]).filter((x):x is import("./types.ts").StepOutput=>!!x&&typeof x==="object"&&"ok" in x&&x.ok===true):[];
+    const bridge=configuredBridge();
     const engine=new ParallelEngine({
-      provider:Object.values(models).some(Boolean)?new OllamaProvider(models):undefined,
+      inferenceSlots:bridge?1:2,
+      provider:bridge??(Object.values(models).some(Boolean)?new OllamaProvider(models):undefined),
       resolveInput:process.env.PARALLEL_SOURCE_ROOT?createLocalSourceResolver(process.env.PARALLEL_SOURCE_ROOT):undefined,
       onCheckpoint:(steps,fingerprint)=>store.checkpoint(packet.id,steps,fingerprint),
       onEvidence:(id,text)=>store.evidence(id,text)

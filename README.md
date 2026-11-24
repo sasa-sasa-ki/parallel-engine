@@ -6,8 +6,8 @@
 - **資料**: https://github.com/sasa-sasa-ki/memorizer-references/blob/main/ai/runtimes/parallel-engine-token-delegation-options-2026-11-05.md
 - **配置**: `D:\@main\@workspaces\parallel-engine`
 - **Runtime**: Node.js 24 TypeScript type stripping。依存パッケージなし。
-- **Bridge Runtimeは必須依存にしない**。初期推論ProviderはOllamaのループバック接続のみ。
-- **MCPへは未登録**。登録する場合、ツール定義・引数・返答の総負担を比較すること。
+- **Bridge Runtimeは必須依存にしない**。Ollamaまたは明示的なVirtual Bridge loopbackを使用。
+- **MCP候補はローカルstdio**。ChatGPTへのリモート登録・本番接続は未実施。
 
 ## 最小実行
 
@@ -68,3 +68,11 @@ node src/cli.ts resume examples/local-source.json
 ~~~
 
 **未実装**: 実トークナイザーによる日本語校正、workspace-core/Pipeworkへのsource adapter、正本のbyte-stable digest・差分投影、evidence保持期限管理、実ローカルLLMのGPU負荷評価、MCP定義のA/B計測。ChatGPT共有枠削減率の実測はまだない。
+
+## Context Engine / v-c:paralell（0.2.0候補）
+
+- `context`: 範囲・語句による局所取得、SHA-256差分照合、診断圧縮、原文再取得。local-onlyのrevisionであり正本remote authorityではない。
+- `delegate`: 単一の専用推論プロファイル、短いreceipt、保存済み根拠の参照。Gateway未設定/失敗時に有料APIへfallbackしない。
+- `PARALLEL_SOURCE_ROOT` はアクセスを承認した単一のルート。未承認データの保存・公開は行わない。stdio候補をネットワークに直接公開しない。
+- `npm run mcp` / `npm run bench:context` / `npm run check`。benchは合成15課題の代理指標で、ChatGPT利用枠・実モデル品質の実測ではない。
+- 専門プロファイル、教育、接続の詳細は [docs/vc-paralell.md](docs/vc-paralell.md)。実際のモデル登録・128K本番評価、正本remote確認、横断取得、保持期限・MCPリモート運用は未了。
