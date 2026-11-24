@@ -25,7 +25,8 @@ export class ContextEngine {
     const blocked=(path:string)=>path.split("/").some(p=>p.startsWith(".") || /^(?:secrets?|credentials?|node_modules|private[-_]?keys?)$/i.test(p))
       || /(?:\.pem|\.key|\.pfx|\.p12|\.env|\.kdbx)$/i.test(path)
       || /(?:^|\/)rollout-[^/]+\.jsonl$/i.test(path);
-    if (typeof ref!=="string"||!ref||ref.includes("\\")||ref.split("/").some(p=>!p||p==="."||p==="..")||blocked(ref))
+    // Reject Windows ADS and drive-qualified paths before resolving the source.
+    if (typeof ref!=="string"||!ref||/[\\:]/.test(ref)||ref.split("/").some(p=>!p||p==="."||p==="..")||blocked(ref))
       throw new Error("source is outside the approved file scope");
     const base=await realpath(this.root);
     const target=await realpath(resolve(base,ref));

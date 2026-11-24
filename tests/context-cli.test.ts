@@ -4,6 +4,7 @@ import { mkdtemp,writeFile,rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join,resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import { LocalStore } from "../src/store.ts";
 
 test("workspace CLI reads local references and preserves evidence without external service",async t=>{
   const root=await mkdtemp(join(tmpdir(),"context-cli-"));
@@ -35,5 +36,13 @@ test("workspace CLI reads local references and preserves evidence without extern
   assert.equal(JSON.parse(run("usage").stdout).snapshot,null);
   assert.notEqual(run("usage","rollout.jsonl").status,0);
   assert.notEqual(run("project","../log.txt","ERROR").status,0);
+  assert.notEqual(run("project","log.txt:private","ERROR").status,0);
+  const privateId = "b".repeat(24);
+  const localStore = new LocalStore(join(root,".parallel-state"));
+  await localStore.evidence(privateId,"local batch evidence");
+  const inaccessible = run("evidence",privateId);
+  assert.notEqual(inaccessible.status,0);
+  assert.equal(inaccessible.stdout,"");
+  assert.doesNotMatch(inaccessible.stderr,/parallel-state|local batch evidence/);
   assert.notEqual(run("delegate","log.txt","review").status,0);
 });

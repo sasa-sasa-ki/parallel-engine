@@ -1,9 +1,12 @@
 import { createInterface } from "node:readline";
+import { resolve } from "node:path";
 import { createCompactTools,toolDefinitions } from "./compact-tools.ts";
+import { LocalStore } from "./store.ts";
 
 const root=process.env.PARALLEL_SOURCE_ROOT;
 if(!root){console.error("PARALLEL_SOURCE_ROOT is required");process.exit(1);}
-const call=createCompactTools(root!);
+const call=createCompactTools(root!,new LocalStore(resolve(root!,".parallel-state","context")));
+const usageStore=new LocalStore(resolve(root!,".parallel-state"));
 const input=createInterface({input:process.stdin,crlfDelay:Infinity});
 const supported=["2025-03-26","2025-06-18","2025-11-25"];
 let initialized=false;
@@ -30,9 +33,10 @@ for await(const line of input){
       try{
         const args=message.params?.arguments??{};
         if(!args||typeof args!=="object"||Array.isArray(args))throw new Error("invalid arguments");
-        const value=await call(message.params?.name,args);
+        const value=message.params?.name==="context"&&args.op==="usage"
+          ? {snapshot:await usageStore.tokenSnapshot()} : await call(message.params?.name,args);
         reply({id,result:{content:[{type:"text",text:JSON.stringify(value)}]}});
-      }catch(error){reply({id,result:{isError:true,content:[{type:"text",text:String(error).slice(0,200)}]}});}
+      }catch(error){reply({id,result:{isError:true,content:[{type:"text",text:(error as NodeJS.ErrnoException)?.code ? "local context data unavailable" : String(error).slice(0,200)}]}});}
     }else{reply({id,error:{code:-32601,message:"Method not found"}});}
   }catch{reply({id,error:{code:-32603,message:"Internal error"}});}
 }

@@ -7,7 +7,7 @@ import { compressionMetrics } from "./token-profiler.ts";
 
 /** Bounded CLI for the existing, authenticated Workspace App project.run action. */
 const root=process.cwd();
-const store=new LocalStore(resolve(root,".parallel-state"));
+const store=new LocalStore(resolve(root,".parallel-state","context"));
 const call=createCompactTools(root,store);
 const [op,first,second,third,fourth]=process.argv.slice(2);
 function int(value:string|undefined):number|undefined {
@@ -26,7 +26,7 @@ async function main(){
     case "evidence": result=await call("context",{op,id:first,offset:int(second),count:int(third)}); break;
     case "usage":
       if(first!==undefined)throw new Error("usage does not accept arguments");
-      result=await call("context",{op}); break;
+      result={snapshot:await new LocalStore(resolve(root,".parallel-state")).tokenSnapshot()}; break;
     case "diagnostics-profile":
     case "diagnostics": {
       const engine=new ContextEngine(root,store);
@@ -46,4 +46,4 @@ async function main(){
   console.log(JSON.stringify(result));
   if(result && typeof result==="object" && "status" in result && result.status==="failed")process.exitCode=2;
 }
-main().catch(err=>{console.error(String(err).slice(0,200));process.exitCode=1;});
+main().catch(err=>{console.error(err?.code ? "local context data unavailable" : String(err).slice(0,200));process.exitCode=1;});
