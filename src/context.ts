@@ -11,6 +11,19 @@ const checkBudget = (budget: number) => {
   if (!Number.isInteger(budget) || budget < 200 || budget > 6000) throw new Error("maxChars must be 200..6000");
 };
 
+export function assertContextRef(ref: string) {
+  if (typeof ref !== "string" || !ref || /[\\:]/.test(ref) || ref.split("/").some(p => !p)) {
+    throw new Error("source is outside the approved file scope");
+  }
+  const blockedSegment = ref.split("/").some(p => p.startsWith(".")
+    || /^(?:secrets?|credentials?|node_modules|private[-_]?keys?)$/i.test(p));
+  if (blockedSegment || /(?:\.pem|\.key|\.pfx|\.p12|\.env|\.kdbx)$/i.test(ref) || /(?:^|\/)rollout-[^/]+\.jsonl$/i.test(ref)) {
+    throw new Error("source is outside the approved file scope");
+  }
+}
+
+type Projection = {ref:string; query?:string; revision?:string; maxChars?:number; fromLine?:number; toLine?:number; profile?:boolean};
+
 /** Local, bounded read-only projection. A digest is not a proof of remote authority. */
 export class ContextEngine {
   private readonly resolveSource: (ref: string) => Promise<string>;
@@ -22,24 +35,22 @@ export class ContextEngine {
     this.store = store;
   }
   async read(ref: string): Promise<string> {
-    const blocked=(path:string)=>path.split("/").some(p=>p.startsWith(".") || /^(?:secrets?|credentials?|node_modules|private[-_]?keys?)$/i.test(p))
-      || /(?:\.pem|\.key|\.pfx|\.p12|\.env|\.kdbx)$/i.test(path)
-      || /(?:^|\/)rollout-[^/]+\.jsonl$/i.test(path);
-    // Reject Windows ADS and drive-qualified paths before resolving the source.
-    if (typeof ref!=="string"||!ref||/[\\:]/.test(ref)||ref.split("/").some(p=>!p||p==="."||p==="..")||blocked(ref))
-      throw new Error("source is outside the approved file scope");
+    assertContextRef(ref);
     const base=await realpath(this.root);
     const target=await realpath(resolve(base,ref));
     const rel=relative(base,target);
-    if(!rel||rel===".."||rel.startsWith(".."+sep)||isAbsolute(rel)||blocked(rel.split(sep).join("/")))
+    if(!rel||rel===".."||rel.startsWith(".."+sep)||isAbsolute(rel))
       throw new Error("source is outside the approved file scope");
-    return this.resolveSource(ref);
+    assertContextRef(rel.split(sep).join("/"));
+    return this.resolveSource(rel.split(sep).join("/"));
   }
-  async project(args: {ref:string; query?:string; revision?:string; maxChars?:number; fromLine?:number; toLine?:number; profile?:boolean}) {
+  async project(args: Projection) {
+    return this.projectText(args, await this.read(args.ref));
+  }
+  async projectText(args: Projection, source: string) {
     const budget = args.maxChars ?? 1600;
     checkBudget(budget);
     if (args.query !== undefined && (typeof args.query !== "string" || args.query.length > 300)) throw new Error("invalid query");
-    const source = await this.read(args.ref);
     const revision = digest(source);
     const sourceMetrics = measureText(source);
     if (args.revision === revision && !args.query && args.fromLine === undefined && args.toLine === undefined)
@@ -76,6 +87,11 @@ export class ContextEngine {
       ...(args.profile ? { compression:compressionMetrics(sourceMetrics, returnedMetrics) } : {}),
       matchedLines:matching.length, returnedLines:output.length, omittedLines:lines.length-output.length,
       incomplete: output.length<lines.length || skipped>0, query:args.query??null};
+  }
+  async revision(ref: string, known: string) {
+    if (!/^[a-f0-9]{64}$/.test(known)) throw new Error("invalid revision");
+    const revision = digest(await this.read(ref));
+    return { ref, revision, authority: "local-only", unchanged: revision === known };
   }
   async delta(ref: string, baseRevision: string, maxChars = 1200) {
     checkBudget(maxChars);

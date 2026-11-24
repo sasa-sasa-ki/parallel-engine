@@ -1,6 +1,7 @@
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { compact } from "../src/compress.ts";
+import { calibrationKinds, calibrationText } from "./calibration-fixtures.ts";
 
 export const answer = "ORBIT-42 | ERROR config.ts:17 | 承認待ち";
 export const critical = "case=ORBIT-42\nERROR config.ts:17\n状態=承認待ち";
@@ -28,6 +29,10 @@ export const extraTools = Array.from({ length: 12 }, (_, i) => ({
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const mode = process.argv[2];
+  const [operation, split, contentKind] = mode?.split(":") ?? [];
+  const kind = calibrationKinds.find(value => value === contentKind);
+  const calibration = operation === "calibration" && kind && (split === "fit" || split === "holdout")
+    ? calibrationText(kind, split) : null;
   const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of input) {
     const request = JSON.parse(line);
@@ -39,7 +44,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     };
     else if (request.method === "tools/list") result = { tools: mode === "definitions" ? [fixtureTool, ...extraTools] : [fixtureTool] };
     else if (request.method === "tools/call" && request.params.name === fixtureTool.name) result = {
-      content: [{ type: "text", text: mode === "raw" ? raw : mode === "compressed" ? projected : critical }],
+      content: [{ type: "text", text: (mode === "raw" ? raw : mode === "compressed" ? projected : critical)
+        + (calibration ? `\n${calibration}` : "") }],
     };
     else if (request.method === "ping") result = {};
     else {

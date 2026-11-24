@@ -8,6 +8,8 @@ import { analyzeCodexLogs } from "../src/codex-usage.ts";
 import { ParallelEngine } from "../src/engine.ts";
 import { createCompactTools } from "../src/compact-tools.ts";
 import { LocalStore } from "../src/store.ts";
+import { profileChat } from "../src/chat-profiler.ts";
+import { compareCache, contextPacket } from "../src/context-packet.ts";
 
 const usage = (input_tokens: number, cached_input_tokens: number, output_tokens: number, reasoning_output_tokens: number) => ({
   input_tokens, cached_input_tokens, output_tokens, reasoning_output_tokens, total_tokens: input_tokens + output_tokens,
@@ -100,4 +102,29 @@ test("Parallel Engine profile is an opt-in local estimate with resume coverage",
   const resumed = await engine.run(packet,measured.steps);
   assert.equal(resumed.tokenProfile?.inputMetricsPartial,true);
   assert.equal(resumed.tokenProfile?.processedInputBytes,0);
+});
+test("ordinary chat shares cover visible samples only", () => {
+  const report = profileChat({ samples: { userInput: { text: "Hello", complete: true },
+    mcpResults: { text: "Long result" }, reasoning: { text: "untrusted" }, cachedInput: { text: "untrusted" } },
+  observedModelRequests: 2 });
+  assert.equal(report.categories.userInput.coverage, "estimated");
+  assert.equal(report.categories.mcpResults.coverage, "partial");
+  assert.equal(report.categories.modelRequests.coverage, "partial");
+  assert.equal(report.categories.reasoning.coverage, "unavailable");
+  assert.equal(report.categories.cachedInput.value, null);
+  assert.equal(report.fullChatTotal, null);
+  assert.equal(Object.values(report.observedSharesPct).reduce((a, b) => a + b, 0), 100);
+});
+
+test("stable packet prefix survives a dynamic revision and a duplicate", () => {
+  const fixed = { ref: "guide", revision: "r1", evidenceRef: "a1", text: "guide", stable: true };
+  const changing = { ref: "task", revision: "r1", evidenceRef: "b1", text: "first", stable: false };
+  const initial = contextPacket([fixed, changing]);
+  const later = contextPacket([fixed, fixed, { ...changing, revision: "r2", text: "second" }]);
+  assert.equal(later.stableFingerprint, initial.stableFingerprint);
+  assert.equal(later.duplicates, 1);
+  assert.equal(later.body.split("\n").length, 2);
+  const before = { input: 100, cachedInput: 80, output: 2, requests: 2, durationMs: 10 };
+  const { before: a, after: b } = compareCache(before, { ...before, input: 90, cachedInput: 50 });
+  assert.ok(b.total < a.total && b.uncachedInput > a.uncachedInput);
 });

@@ -7,11 +7,15 @@ import { fileURLToPath } from "node:url";
 import { answer, critical, extraTools, fixtureTool, historic, memory, projected, raw } from "./codex-fixture-mcp.ts";
 import { estimateTokenProxy } from "../src/tokens.ts";
 import { analyzeCodexLogs } from "../src/codex-usage.ts";
+import { calibrationKinds, calibrationText } from "./calibration-fixtures.ts";
+import { rolloutSource } from "../src/rollout-observation.ts";
+import { assessLanding } from "../src/safe-landing.ts";
 
 const model = "gpt-6.2-sol";
 const effort = "high";
 const codex = process.argv[2];
-const rounds = Number(process.argv[3] ?? 2);
+const calibrating = process.argv[3] === "--calibration";
+const rounds = calibrating ? 1 : Number(process.argv[3] ?? 2);
 if (!codex || !Number.isSafeInteger(rounds) || rounds < 1 || rounds > 5) {
   throw new Error("usage: node benchmarks/codex-usage.ts <absolute codex executable> [1..5 rounds]");
 }
@@ -84,7 +88,63 @@ async function readTurn(session: string | undefined) {
   return {
     requests:turn.requests, usage:turn.observed, lastRequest:turn.lastRequest.delta,
     uncachedInput:turn.observed.input_tokens-turn.observed.cached_input_tokens,
+    ...(calibrating ? { landing: assessLanding(await rolloutSource(files[0]).read()).state } : {}),
   };
+}
+
+async function calibrate() {
+  async function sample(mode: string) {
+    const directory = mkdtempSync(join(tmpdir(), "codex-calibration-"));
+    try {
+      const result = run(directory, mode, prompt);
+      const turn = await readTurn(result.session);
+      if (result.status !== 0 || !result.fixtureRead || result.reply !== answer || turn?.requests !== 2) {
+        throw new Error(`calibration case failed (${mode}, ${result.error ?? "invalid measurement"})`);
+      }
+      if (turn.landing === "CAUTION" || turn.landing === "PREPARE" || turn.landing === "LANDING") {
+        throw new Error(`calibration halted at ${turn.landing} (${mode})`);
+      }
+      return { increment: 2 * turn.lastRequest.input_tokens - turn.usage.input_tokens,
+        durationMs: result.durationMs, requests: turn.requests, cachedInput: turn.usage.cached_input_tokens,
+        uncachedInput: turn.uncachedInput };
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+  const controls = [await sample("base")];
+  const entries: { kind: string; split: string; proxy: number; increment: number }[] = [];
+  console.log(JSON.stringify({ model, effort, version, calibration: true, control: controls[0] }));
+  for (const split of ["fit", "holdout"] as const) {
+    for (const kind of calibrationKinds) {
+      const fixture = measure(calibrationText(kind, split));
+      const sampleResult = await sample(`calibration:${split}:${kind}`);
+      entries.push({ kind, split, proxy: fixture.proxy, increment: sampleResult.increment });
+      console.log(JSON.stringify({ kind, split, fixture, ...sampleResult }));
+    }
+    controls.push(await sample("base"));
+    console.log(JSON.stringify({ control: controls.at(-1), following: split }));
+  }
+  const measurements = entries.map(row => {
+    const index = row.split === "fit" ? 0 : 1;
+    const baseline = (controls[index].increment + controls[index + 1].increment) / 2;
+    return { ...row, observedDelta: row.increment - baseline,
+      controlDifference: Math.abs(controls[index].increment - controls[index + 1].increment) };
+  });
+  const heldOut = measurements.filter(row => row.split === "holdout").map(row => {
+    const fit = measurements.find(other => other.kind === row.kind && other.split === "fit")!;
+    if (fit.observedDelta <= 0 || row.observedDelta <= 0) throw new Error(`unusable delta for ${row.kind}`);
+    const factor = fit.observedDelta / fit.proxy;
+    return { ...row, factor, calibratedEstimate: Math.round(row.proxy * factor) };
+  });
+  const weightedError = (key: "proxy" | "calibratedEstimate") => heldOut.reduce((sum, row) => sum + Math.abs(row[key] - row.observedDelta), 0)
+    / heldOut.reduce((sum, row) => sum + row.observedDelta, 0);
+  console.log(JSON.stringify({ scope: "incremental Codex MCP input including transport framing",
+    heldOut, uncalibratedWape: weightedError("proxy"), calibratedWape: weightedError("calibratedEstimate") }));
+}
+
+if (calibrating) {
+  await calibrate();
+  process.exit(0);
 }
 
 console.log(JSON.stringify({ model, effort, version, rounds, conditions, cache: "new isolated sessions; server cache observed, not controlled; balanced forward/reverse order",

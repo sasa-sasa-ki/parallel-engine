@@ -22,7 +22,9 @@ async function main(){
     case "project-profile": result=await call("context",{op:"project",ref:first,query:second,maxChars:int(third),profile:op==="project-profile"}); break;
     case "lines": result=await call("context",{op:"project",ref:first,fromLine:int(second),toLine:int(third),maxChars:int(fourth)}); break;
     case "delta": result=await call("context",{op,ref:first,revision:second,maxChars:int(third)}); break;
-    case "revision": result=await call("context",{op:"project",ref:first,revision:second}); break;
+    case "revision":
+      if (!first || !second) throw new Error("source and revision required");
+      result=await new ContextEngine(root,store).revision(first,second); break;
     case "evidence": result=await call("context",{op,id:first,offset:int(second),count:int(third)}); break;
     case "usage":
       if(first!==undefined)throw new Error("usage does not accept arguments");
