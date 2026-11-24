@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "token-compression",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "既存Workspace Appを通じてPC上で情報を圧縮・局所取得し、Plus / Highの設計と対話を維持する非公開ワークフロー。",
   "author": {
     "name": "sasa-sasa-ki"

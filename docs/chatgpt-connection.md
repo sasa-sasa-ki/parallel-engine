@@ -11,9 +11,14 @@
 
 操作:
 - project <相対ref> [query] [maxChars]
+- project-profile <相対ref> [query] [maxChars]
+- lines <相対ref> <fromLine> <toLine> [maxChars]
 - revision <相対ref> <sha256>
+- delta <相対ref> <前回のsha256> [maxChars]
 - diagnostics <相対ref> [maxChars]
+- diagnostics-profile <相対ref> [maxChars]
 - evidence <id> [offset] [count]
+- usage — 本人が公開した1件の数値スナップショット。引数なし
 - status <id>
 - delegate <相対ref> <goal> [maxChars] — Gatewayが明示設定され、並行GPU作業に支障がない場合のみ
 
@@ -22,3 +27,21 @@ Plugin packageは既存の登録済みWorkspace Appをbindする薄いworkflow/s
 この経路は専用のcontext/delegateツールを新規登録するものではない。専用tool surfaceは後日正式なWorkspace App gateway/registry接続が確認できた場合に採用する。
 Plugin発行とユーザーの初回Install/接続承認を区別する。デスクトップ専用stdioは任意経路のまま。
 ClaudeのBridge App/Engine最適化が並行するため、そのcheckout・GPU・本番設定を変更しない。
+
+## ローカル計測と通常チャット
+
+対象checkoutのPC上で以下を実行する。ログのパスはPC上のCLIに渡す。
+
+```powershell
+npm run tokens -- summary (Join-Path $env:USERPROFILE '.codex/sessions')
+npm run tokens -- turns '<rollout.jsonl>'
+npm run tokens -- footer '<rollout.jsonl>'
+npm run tokens -- publish '<共有する完了ターンを含むrollout.jsonl>'
+npm run context:call -- usage
+```
+
+`summary` はセッション累積の合算と、累積差分・直近値の両方で確認できたリクエストの合算を返す。`turns` は完了・進行中を含むターンの観測分を追加する。再掲の累積値は1回だけ数え、互換性のない複製は集計対象外にする。キャッシュ済み入力と内部推論は各親項目の内訳。`footer` と `publish` は最後に完了したターンに限定する。コンテキスト使用率は最終リクエストの総トークンを報告ウィンドウで割った推定で、コンテキスト圧縮後に新しい測定がない場合は取得不能。
+
+`publish` が明示された時だけ、同じcheckoutの `.parallel-state/published-token-usage.json` に数値を保存する。新しい公開は前の1件を置き換える。対象は既存の認証済みWorkspace App経由で読み取れる。公開を終了するにはこのファイルをPC上で削除する。生ログ・セッションID・パス・本文・認証設定は保存または返却しない。通常チャットでは「トークン表示を開始」「トークン表示を終了」で会話中の末尾表示を切り替える。取得可能な値と対象を明示する。`project-profile` と `diagnostics-profile` の圧縮率は対象本文の推定。`usage` 経由で参照するのはPCで選んだCodex完了ターン。
+
+Parallel EngineローカルCLIの `run <packet> --profile-tokens` と `resume <packet> --profile-tokens` は、処理入力とサマリー本文のbytes・推定tokensを返す。再開では今回処理分のみ。既存の推定は未校正のまま保持する。測定条件と限界は[比較結果](../benchmarks/codex-usage-results.md)を参照。
