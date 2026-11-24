@@ -1,12 +1,18 @@
 import { analyzeCodexLogs } from "./codex-usage.ts";
+import { readFile } from "node:fs/promises";
+import { profileChat } from "./chat-profiler.ts";
 import { LocalStore } from "./store.ts";
 import { formatTokenFooter, type CodexSnapshot } from "./token-profiler.ts";
 
 async function main() {
   const [operation, ...paths] = process.argv.slice(2);
+  if (operation === "chat" && paths.length === 1) {
+    console.log(JSON.stringify(profileChat(JSON.parse(await readFile(paths[0], "utf8")))));
+    return;
+  }
   if (!paths.length || !["summary", "turns", "footer", "publish"].includes(operation)
     || (["footer", "publish"].includes(operation) && paths.length !== 1)) {
-    throw new Error("usage: node src/profiler-cli.ts summary|turns <rollout files or directories> | footer|publish <one rollout>");
+    throw new Error("usage: node src/profiler-cli.ts summary|turns <rollout files or directories> | footer|publish <one rollout> | chat <visible samples.json>");
   }
   const start = performance.now();
   const { sessions, ...totals } = await analyzeCodexLogs(paths);
@@ -42,6 +48,7 @@ async function main() {
 
 main().catch(error => {
   // Native filesystem errors routinely include private paths.
-  console.error(error?.code ? `token profiler could not read or write local data (${error.code})` : error.message);
+  console.error(error instanceof SyntaxError ? "invalid local JSON"
+    : error?.code ? `token profiler could not read or write local data (${error.code})` : error.message);
   process.exitCode = 1;
 });

@@ -67,7 +67,7 @@ node src/cli.ts status local-source-demo
 node src/cli.ts resume examples/local-source.json
 ~~~
 
-**未実装**: 実トークナイザーによる日本語校正、workspace-core/Pipeworkへのsource adapter、正本のbyte-stable digest・差分投影、evidence保持期限管理、実ローカルLLMのGPU負荷評価、MCP定義のA/B計測。ChatGPT共有枠削減率の実測はまだない。
+**未検証・未実装**: 通常Chat実トークナイザーの校正、Workspace Appからの横断scope/Pipework接続、evidence保持期限管理、専用v-cの実機品質・GPU負荷、ChatGPT共有枠の削減効果。
 
 ## Context Engine / v-c:paralell（0.2.0候補）
 
@@ -75,8 +75,12 @@ node src/cli.ts resume examples/local-source.json
 - `delegate`: 単一の専用推論プロファイル、短いreceipt、保存済み根拠の参照。Gateway未設定/失敗時に有料APIへfallbackしない。
 - `PARALLEL_SOURCE_ROOT` はアクセスを承認した単一のルート。未承認データの保存・公開は行わない。stdio候補をネットワークに直接公開しない。
 - `npm run mcp` / `npm run bench:context` / `npm run check`。benchは合成15課題の代理指標で、ChatGPT利用枠・実モデル品質の実測ではない。
-- 専門プロファイル、教育、接続の詳細は [docs/vc-paralell.md](docs/vc-paralell.md)。実際のモデル登録・128K本番評価、正本remote確認、横断取得、保持期限・MCPリモート運用は未了。
+- 専門プロファイル、教育、接続の詳細は [docs/vc-paralell.md](docs/vc-paralell.md)。専用モデル登録、128K本番評価、MCPリモート運用は未了。
 
 ### 通常ChatGPTの既存Workspace App接続（0.2.1候補）
 
 `project.run` から `context:call` を利用し、PCでの局所抽出・診断圧縮・根拠参照を行う。既存認証を再利用し、専用MCPを新規登録しなくても動作する経路。初期scopeは本repository。詳細は [docs/chatgpt-connection.md](docs/chatgpt-connection.md)。
+
+### Safe Landingとローカル文脈計測
+
+Codexの利用状況と工程予算を `node src/landing-cli.ts` で照合し、`.parallel-state/` に再開点を保存できます。Codexのリポジトリフック、通常Chatの観測範囲の推定、複数の承認済みsourceを使う手順は [運用手順](docs/safe-landing.md) にあります。[校正・15課題の結果](benchmarks/practice-results.md) には、推定値とCodex実測値の条件を記録しています。
