@@ -1,0 +1,61 @@
+# Safe Landingと選択的文脈取得
+
+## Codexの作業前・工程切替時
+
+```powershell
+node src/landing-cli.ts status '<現在のrollout.jsonl>' '<stage.json>'
+node src/landing-cli.ts account '<認証済みCodex実行ファイルの絶対パス>'
+node src/landing-cli.ts checkpoint '<同じ作業の識別子>' '<brief.json>'
+node src/landing-cli.ts resume '<同じ作業の識別子>'
+```
+
+`status` はロールアウトの末尾1 MiBをPC内で照合する。コンテキストは直近のリクエストからの推定で、累計tokensとは独立。`account` はApp Serverの `account/rateLimits/read` を1回呼び、短期・長期の使用率とリセット時刻を読む。`account-snapshot <reply.json> <observedAt>` で、別の認証済みクライアントが取得した応答も入力できる。[App Serverの公式仕様](https://learn.chatgpt.com/docs/app-server)
+
+利用枠は報告された期間で分類する。欠損、古い観測、リセットを過ぎた情報は判定から外す。割合をtokensに換算しない。圧縮やモデル切替後は新しい観測を待つ。直近のコンテキスト増加速度と累計トークンの増分は別に観測する。`stage.json` に予定の追加コンテキスト、呼出回数、1回の入力負担、工程時間を指定すると予測に使う。
+
+```json
+{"additionalContextTokens":5000,"toolCalls":4,"contextTokensPerTool":600,"durationMinutes":2}
+```
+
+既定は70%でCAUTION、85%でPREPARE、90%でLANDING。予定量または最近の増加速度による予測と、着地用の4,000 tokensを合計し、残りが足りない場合もLANDING。`status` の第3ファイル引数で閾値・予備量・観測寿命を上書きできる。状態がLANDINGに達したら新しい工程を止め、進行中の変更を安全な区切りまで進め、最小検証を記録する。
+
+`brief.json` の例。
+
+```json
+{
+  "goal":"プロジェクトの目的",
+  "constraints":["既に採択済みの制約"],
+  "completed":["完了済みの工程"],
+  "current":"現在の実装状態",
+  "pending":["未完了事項"],
+  "unverified":["未検証事項"],
+  "references":["project.md の参照先"],
+  "pullRequests":["owner/repo#123"],
+  "ci":["run ID と観測時点の状態"],
+  "externalTasks":[{"id":"task ID","receipt":"既存のreceipt参照"}],
+  "nextSafeAction":"task IDの実状態を照合し、必要な検証から再開する"
+}
+```
+
+保存に成功した時点でCHECKPOINTEDを返し、状態・Gitのbranch/HEAD・dirty state・変更ファイルを`.parallel-state/`に保存する。検証待ちや失敗もbriefに残す。外部taskの応答が失われた場合はIDと確認済みreceiptを保持し、receiptが分からない場合は`null`を指定する。再開コマンドは現在のGitと外部taskの確認が必要な場合に照合順を返す。対象の正本・CI・外部taskの現行状態を既存ツールで照合してから再開する。正本の継続記録は従来の`memory/sessions/`へ転記する。briefと正本には生ログ、シークレット、会話全文を入れない。
+
+### Codex hookの導入
+
+このcheckoutの`.codex/hooks.json`は、会話入力前と対応ツールの終了後に状態の変化を短く通知する。リポジトリを信頼したうえでCLIの`/hooks`で定義を確認し、利用者が承認する。Windows・UnixともcheckoutのGitルートから起動する。フックは判定の通知専用。作業の制止、外部taskの照合、保存の内容確認は実行者が行う。[Codex hooksの公式仕様](https://learn.chatgpt.com/docs/hooks)
+
+## 通常Chatで観測できた項目
+
+`node src/profiler-cli.ts chat <samples.json>` はPC内で入力されたテキストだけを集計する。例えば `{"samples":{"userInput":{"text":"対象の入力","complete":true},"mcpResults":{"text":"返却の一部"}},"observedModelRequests":1}`。取得範囲が完全なテキストでもトークン値はestimated。部分テキストはpartial。内部推論、キャッシュ、全体量はunavailable。分類の割合は観測サンプルの合計に対する比率。実際の通常Chatの使用量は提供されていない。Pluginは明示指示で末尾表示を有効化し、取得済み数値のみを使用する。
+
+## Context Engineのローカル一括取得
+
+`node src/context-local.ts <requests.json> [--packet]` は明示された複数rootから最大12件を投影する。`workspace` はソースや引き継ぎなどのローカルファイル。`canonical` は正本の既知のoriginとGitHub mainを照合し、同じcommitのGit blobから読む。`knownBlob` は同一作業で本文が保持されている場合に指定できる。正本の入口・憲章の現行確認は既存手順で行う。`ci` と `web` は既存経路で取得した許諾済みローカル写しに `sourceRef` と `capturedAt` を指定する。
+
+```json
+[
+  {"kind":"canonical","root":"D:/approved/memorizer-data","ref":"projects/token-compression/project.md","query":"nextSafeAction","maxChars":800,"sourceId":"memorizer-data","stable":true},
+  {"kind":"workspace","root":"D:/approved/parallel-engine","ref":"docs/safe-landing.md","fromLine":3,"toLine":12,"maxChars":800,"sourceId":"parallel-engine"}
+]
+```
+
+`--packet`では変更されない投影を先頭にし、同じ出典・リビジョン・根拠・本文だけを重複排除する。変動情報は後ろへ置き、先頭部分の指紋で変更を検出する。ローカル根拠は同じsourceの `operation: "evidence"` とID・範囲で回収できる。Appの共有根拠とは別の保存先を使う。サーバーのキャッシュは実測値で評価する。

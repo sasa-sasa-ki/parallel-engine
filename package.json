@@ -1,6 +1,6 @@
 {
   "name": "@sasanoha/parallel-engine",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "type": "module",
   "private": true,
   "description": "Local-first delegation orchestration for GPT-6 High",
@@ -8,8 +8,8 @@
     "node": ">=24"
   },
   "scripts": {
-    "test": "node --test tests/engine.test.ts tests/cost.test.ts tests/review.test.ts tests/cli.test.ts tests/context.test.ts tests/context-cli.test.ts tests/token-profiler.test.ts",
-    "check": "node --check src/engine.ts && node --check src/cli.ts && node --check src/source.ts && node --check src/tokens.ts && node --check src/context.ts && node --check src/bridge-provider.ts && node --check src/compact-tools.ts && node --check src/mcp-stdio.ts && node --check src/context-cli.ts && node --check src/codex-usage.ts && node --check src/token-profiler.ts && node --check src/profiler-cli.ts && node --check benchmarks/codex-usage.ts && node --check benchmarks/codex-fixture-mcp.ts && npm run test",
+    "test": "node --test tests/engine.test.ts tests/cost.test.ts tests/review.test.ts tests/cli.test.ts tests/context.test.ts tests/context-cli.test.ts tests/token-profiler.test.ts tests/safe-landing.test.ts",
+    "check": "node --check src/engine.ts && node --check src/cli.ts && node --check src/source.ts && node --check src/tokens.ts && node --check src/context.ts && node --check src/bridge-provider.ts && node --check src/compact-tools.ts && node --check src/mcp-stdio.ts && node --check src/context-cli.ts && node --check src/codex-usage.ts && node --check src/token-profiler.ts && node --check src/profiler-cli.ts && node --check src/landing-cli.ts && node --check src/landing-hook.ts && node --check src/context-local.ts && node --check benchmarks/codex-usage.ts && node --check benchmarks/codex-fixture-mcp.ts && node --check benchmarks/work-practice.ts && npm run test",
     "start": "node src/cli.ts",
     "mcp": "node src/mcp-stdio.ts",
     "bench:context": "node benchmarks/context-smoke.ts",
