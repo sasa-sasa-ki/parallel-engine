@@ -1,6 +1,7 @@
 import { compact, evidenceId, limit } from "./compress.ts";
 import { createHash } from "node:crypto";
 import { estimateTokenProxy } from "./tokens.ts";
+import { measureText } from "./token-profiler.ts";
 import type { EngineOptions, Receipt, Role, StepOutput, StepSpec, WorkPacket } from "./types.ts";
 
 const VALID_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
@@ -112,6 +113,15 @@ export class ParallelEngine {
     const left = new Map(packet.steps.filter(s=>!complete.has(s.id)).map(s=>[s.id,s]));
     let inputChars = 0;
     let inputTokenProxy = 0;
+    let inputBytes = 0;
+    const recordInput = (text: string) => {
+      inputChars += text.length;
+      if (this.options.profileTokens) {
+        const metrics = measureText(text);
+        inputTokenProxy += metrics.tokens;
+        inputBytes += metrics.bytes;
+      } else inputTokenProxy += estimateTokenProxy(text).tokens;
+    };
     const execute = async (step: StepSpec): Promise<StepOutput> => {
         const deps = (step.dependsOn || []).map(id=>complete.get(id)!);
         const maxChars = step.maxOutputChars ?? 450;
@@ -125,17 +135,15 @@ export class ParallelEngine {
           }
           const sourceDigest=step.inputRef!==undefined?evidenceId(sourceText):undefined;
           const input = [sourceText,...deps.map(x=>x.text)].filter(Boolean).join("\n");
-          inputChars += input.length;
-          inputTokenProxy += estimateTokenProxy(input).tokens;
           let full: string;
-          if (step.kind === "extract") full = compact(input, maxChars);
-          else if (step.kind === "merge") full = compact([step.instruction || "", input].filter(Boolean).join("\n"), maxChars);
-          else {
-            if (!this.options.provider) throw new Error("local provider not configured");
+          if (step.kind === "infer" && this.options.provider) {
             const prompt = [packet.goal,step.instruction || "", input].filter(Boolean).join("\n\n");
-            inputChars += prompt.length - input.length;
-            inputTokenProxy += estimateTokenProxy(prompt).tokens - estimateTokenProxy(input).tokens;
+            recordInput(prompt);
             full = await this.inference.use(() => this.options.provider!.infer({prompt,role:step.role as Role,maxOutputChars:maxChars}));
+          } else {
+            recordInput(input);
+            if (step.kind === "infer") throw new Error("local provider not configured");
+            full = compact(step.kind === "extract" ? input : [step.instruction || "", input].filter(Boolean).join("\n"), maxChars);
           }
           const originalChars = full.length;
           const text = limit(full, maxChars);
@@ -178,13 +186,20 @@ export class ParallelEngine {
     const relevant = steps.filter(s=>s.ok && !packet.steps.some(t=>(t.dependsOn||[]).includes(s.id)));
     const failures = steps.filter(s=>!s.ok);
     const summary = limit([ ...relevant.map(x=>`[${x.id}] ${x.text}`), ...failures.map(x=>`[${x.id}] FAILED ${x.error}`) ].join("\n"),outputLimit);
+    const summaryEstimate = estimateTokenProxy(summary);
     return {
       packetId:packet.id,status,summary,completed,failed,steps,
       evidenceIds:steps.flatMap(s=>[s.evidenceId,s.outputEvidenceId].filter((id):id is string=>!!id)),
       inputChars,returnedChars:summary.length,
       estimatedInputTokens:Math.max(0,Math.ceil(inputTokenProxy)),
-      tokenEstimateMethod:"language-aware-uncalibrated-v1",
-      estimatedReturnedTokens:estimateTokenProxy(summary).tokens,
+      tokenEstimateMethod:summaryEstimate.method,
+      estimatedReturnedTokens:summaryEstimate.tokens,
+      ...(this.options.profileTokens ? {tokenProfile: {
+        scope:"local-processing" as const,
+        processedInputBytes:inputBytes, estimatedProcessedInputTokens:inputTokenProxy,
+        renderedSummaryBytes:Buffer.byteLength(summary), estimatedRenderedSummaryTokens:summaryEstimate.tokens,
+        inputMetricsPartial:recovered.length>0,
+      }} : {}),
       durationMs:Math.round(performance.now()-started),
       resumed:recovered.length>0,
       inputMetricsPartial:recovered.length>0

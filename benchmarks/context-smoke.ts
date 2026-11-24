@@ -30,6 +30,19 @@ try {
     }
   }
   const savings=results.map(x=>x.savingPct).sort((a,b)=>a-b);
-  console.log(JSON.stringify({method:"language-aware-uncalibrated-v1",scope:"15 synthetic fixtures; raw payload vs full JSON response, not High usage or quality baseline",cases:results.length,markersPreserved:results.filter(x=>x.preserved).length,medianSavingPct:savings[7],minSavingPct:savings[0],results}));
-  if(results.some(x=>!x.preserved))process.exitCode=2;
+  const ref = "revision.txt";
+  const original = Array.from({length:100}, (_, index) => "確認済みの手順 " + index);
+  await writeFile(join(root,ref), original.join("\n"));
+  const initial = await engine.project({ref,query:"確認済み",maxChars:6000});
+  const unchanged = await engine.delta(ref,initial.revision);
+  const updated = original.with(50, "手順50: 承認待ち");
+  await writeFile(join(root,ref), updated.join("\n"));
+  const delta = await engine.delta(ref,initial.revision);
+  const full = await engine.project({ref,query:"確認済み 承認待ち",maxChars:6000});
+  const profiled = await engine.project({ref,query:"確認済み 承認待ち",maxChars:6000,profile:true});
+  const estimate = (value: unknown) => estimateTokenProxy(JSON.stringify(value)).tokens;
+  const revision = {full:estimate(full),unchanged:estimate(unchanged),delta:estimate(delta),profileExtra:estimate(profiled)-estimate(full),
+    preserved:"excerpt" in delta && delta.excerpt==="手順50: 承認待ち"};
+  console.log(JSON.stringify({method:"language-aware-uncalibrated-v1",scope:"15 synthetic fixtures; raw payload vs full JSON response, not High usage or quality baseline",cases:results.length,markersPreserved:results.filter(x=>x.preserved).length,medianSavingPct:savings[7],minSavingPct:savings[0],revision,results}));
+  if(results.some(x=>!x.preserved) || !revision.preserved)process.exitCode=2;
 }finally{await rm(root,{recursive:true,force:true});}

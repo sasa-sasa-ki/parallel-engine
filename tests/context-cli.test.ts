@@ -4,6 +4,7 @@ import { mkdtemp,writeFile,rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join,resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import { LocalStore } from "../src/store.ts";
 
 test("workspace CLI reads local references and preserves evidence without external service",async t=>{
   const root=await mkdtemp(join(tmpdir(),"context-cli-"));
@@ -21,6 +22,27 @@ test("workspace CLI reads local references and preserves evidence without extern
   const projected=JSON.parse(run("project","log.txt","ERROR","300").stdout);
   assert.match(projected.excerpt,/ERROR/);
   assert.equal(JSON.parse(run("revision","log.txt",projected.revision).stdout).unchanged,true);
+  assert.match(JSON.parse(run("lines","log.txt","201","201").stdout).excerpt,/^201: ERROR/);
+  const profiled = JSON.parse(run("diagnostics-profile","log.txt","300").stdout);
+  assert.ok(profiled.compression.savingPct>80);
+  assert.equal(JSON.parse(run("delta","log.txt",projected.revision).stdout).unchanged,true);
+  await writeFile(join(root,"log.txt"), log.replace("ERROR file.ts:42","状態は承認待ち"));
+  const difference = JSON.parse(run("delta","log.txt",projected.revision).stdout);
+  assert.equal(difference.fromLine,201);
+  assert.equal(difference.excerpt,"状態は承認待ち");
+  assert.equal(difference.removedLines,1);
+  assert.equal(difference.addedLines,1);
+  assert.equal(JSON.parse(run("delta","log.txt","a".repeat(64)).stdout).baseAvailable,false);
+  assert.equal(JSON.parse(run("usage").stdout).snapshot,null);
+  assert.notEqual(run("usage","rollout.jsonl").status,0);
   assert.notEqual(run("project","../log.txt","ERROR").status,0);
+  assert.notEqual(run("project","log.txt:private","ERROR").status,0);
+  const privateId = "b".repeat(24);
+  const localStore = new LocalStore(join(root,".parallel-state"));
+  await localStore.evidence(privateId,"local batch evidence");
+  const inaccessible = run("evidence",privateId);
+  assert.notEqual(inaccessible.status,0);
+  assert.equal(inaccessible.stdout,"");
+  assert.doesNotMatch(inaccessible.stderr,/parallel-state|local batch evidence/);
   assert.notEqual(run("delegate","log.txt","review").status,0);
 });
