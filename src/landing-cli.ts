@@ -27,6 +27,13 @@ async function main() {
     const stage = second ? JSON.parse(await readFile(second, "utf8")) as StageBudget : null;
     const policy = third ? { ...defaultLandingPolicy, ...JSON.parse(await readFile(third, "utf8")) } as LandingPolicy : undefined;
     result = await readLanding(rolloutSource(first), stage, policy);
+  } else if (operation === "hook-stage" && first && second && !third) {
+    const thread = await rolloutThreadId(first);
+    if (!thread) throw new Error("selected Codex session is unavailable");
+    const stage = second === "--clear" ? null : JSON.parse(await readFile(second, "utf8")) as StageBudget;
+    const { assessment } = await readLanding(rolloutSource(first), stage);
+    await store.landingStage(thread, stage);
+    result = { configured: stage !== null, assessment };
   } else if (operation === "account-snapshot" && first && second && !third) {
     const usage = observeAppServer(JSON.parse(await readFile(first, "utf8")), second);
     result = { usage, assessment: assessLanding(usage) };
@@ -39,7 +46,7 @@ async function main() {
   } else if (operation === "resume" && first && !second) {
     result = await resumeCheckpoint(root, store, first);
   } else {
-    throw new Error("usage: landing-cli status|account|account-activity|account-snapshot|stage|goal|lifecycle|checkpoint|resume (see docs/safe-landing.md)");
+    throw new Error("usage: landing-cli status|hook-stage|account|account-activity|account-snapshot|stage|goal|lifecycle|checkpoint|resume (see docs/safe-landing.md)");
   }
   console.log(JSON.stringify(result));
 }

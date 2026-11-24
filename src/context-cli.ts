@@ -32,7 +32,7 @@ async function run([op,first,second,third,fourth]: string[]){
       result={snapshot:await new LocalStore(resolve(root,".parallel-state")).tokenSnapshot()}; break;
     case "usage-status":
       if(first!==undefined)throw new Error("usage-status does not accept arguments");
-      result={observation:await new LocalStore(resolve(root,".parallel-state")).codexObservation()}; break;
+      result=await new LocalStore(resolve(root,".parallel-state")).codexObservation(); break;
     case "diagnostics-profile":
     case "diagnostics": {
       const engine=new ContextEngine(root,store);

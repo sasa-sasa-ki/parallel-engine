@@ -4,6 +4,7 @@
 
 ```powershell
 node src/landing-cli.ts status '<現在のrollout.jsonl>' '<stage.json>'
+node src/landing-cli.ts hook-stage '<現在のrollout.jsonl>' '<stage.json>'
 node src/landing-cli.ts account '<認証済みCodex実行ファイルの絶対パス>'
 node src/landing-cli.ts account-activity '<認証済みCodex実行ファイルの絶対パス>'
 node src/landing-cli.ts checkpoint '<同じ作業の識別子>' '<brief.json>'
@@ -25,7 +26,9 @@ node src/landing-cli.ts lifecycle '<lifecycle.json>'
 
 既定は70%でCAUTION、85%でPREPARE、90%でLANDING。予定量または最近の増加速度による予測と、着地用の4,000 tokensを合計し、残りが足りない場合もLANDING。`status` の第3ファイル引数で閾値・予備量・観測寿命を上書きできる。状態がLANDINGに達したら新しい工程を止め、進行中の変更を安全な区切りまで進め、最小検証を記録する。
 
-`stage` は選んだロールアウトとthread IDの一致を確認し、`thread/goal/get` で目標の予算・利用量・状態を取得する。`expectedGoalTokens` を `stage.json` に加えると、進行中の目標の残予算を工程予測と比較する。予算不足はPREPARE、使い切りはLANDING。取得不能時は既存の文脈・利用枠で判定する。目標の記録と利用枠は独立した観測で、製品CLIの目標操作は読み取り専用。
+同じリセット窓で5分以内に利用枠が10ポイント以上減った場合はLANDING。工程の終了までに85%または90%の使用率へ達する見込みでも早めに判定する。取得不能・失効はそれぞれ理由を表示し、未観測の枠を有余裕とは扱わない。観測が不足したまま工程の予測が着地予備量以上ならPREPARE。 `hook-stage` で選んだセッションの工程予算をフックにも適用し、工程終了時は同じコマンドのファイル引数を `--clear` にする。
+
+`stage` は選んだロールアウトとthread IDの一致を確認し、`thread/goal/get` で目標の予算・利用量・状態を取得する。`expectedGoalTokens` を `stage.json` に加えると、進行中の目標の残予算を工程予測と比較する。予算不足、または工程が着地予備量を使う見込みならPREPARE、使い切りはLANDING。取得不能時は既存の文脈・利用枠で判定する。目標の記録と利用枠は独立した観測で、製品CLIの目標操作は読み取り専用。
 
 `lifecycle.json` は `plannedRequests` と、`options` 内の `continue`、`compact`、`new-session` を指定する。各方式に `averageInputTokens`、`growthPerRequest`、`transitionTokens` を入れる。観測済みなら `cacheHitRate`（0～1）と `transitionUncachedInput` を添える。継続の移行負担は0。移行側は準備、圧縮、保存、再開、再調査の実測範囲を合計する。[測定結果と制約](../benchmarks/optimization-025.md)
 
@@ -42,12 +45,14 @@ node src/landing-cli.ts lifecycle '<lifecycle.json>'
   "references":["project.md の参照先"],
   "pullRequests":["owner/repo#123"],
   "ci":["run ID と観測時点の状態"],
+  "verification":["最小検証と結果"],
+  "canonical":{"ref":"正本のcommitとsession path","state":"read-back"},
   "externalTasks":[{"id":"task ID","receipt":"既存のreceipt参照"}],
   "nextSafeAction":"task IDの実状態を照合し、必要な検証から再開する"
 }
 ```
 
-保存に成功した時点でCHECKPOINTEDを返し、状態・Gitのbranch/HEAD・dirty state・変更ファイルを`.parallel-state/`に保存する。検証待ちや失敗もbriefに残す。外部taskの応答が失われた場合はIDと確認済みreceiptを保持し、receiptが分からない場合は`null`を指定する。再開コマンドは現在のGitと外部taskの確認が必要な場合に照合順を返す。対象の正本・CI・外部taskの現行状態を既存ツールで照合してから再開する。正本の継続記録は従来の`memory/sessions/`へ転記する。briefと正本には生ログ、シークレット、会話全文を入れない。
+状態・Gitのbranch/HEAD・dirty state・変更ファイルを`.parallel-state/`に保存し、同じ内容を読み戻せた時点でCHECKPOINTEDを返す。検証待ちや失敗もbriefに残す。外部taskの応答が失われた場合はIDと確認済みreceiptを保持し、receiptが分からない場合は`null`を指定する。正本の継続記録は既存の`memory/sessions/`へ保存し、実際に読み戻せた場合だけ `canonical.state` を `read-back` にする。未完了なら `pending` を指定する。再開コマンドはGitの差分と再照合の要否を返す。対象の正本・CI・外部taskの現行状態を既存ツールで照合してから、保存済みの`nextSafeAction`へ進む。briefと正本には生ログ、シークレット、会話全文を入れない。
 
 ### Codex hookの導入
 
@@ -62,6 +67,12 @@ npm --prefix '<共有parallel-engine checkout>' run usage:publish -- '<選択し
 ```
 
 公開項目は許可済みの集計値、観測・失効時刻、セッションIDの指紋とSafe Landing状態。観測ごとの鮮度を検査し、公開は最長5分で失効する。通常チャットでは「Codex残量確認」で失効時刻と対象の指紋を照合する。生ログ・会話原文・認証情報は公開ファイルに含まれない。
+
+`usage-status` は公開状態を `unpublished`、`expired`、`observation-failed`、`available` で返す。Workspace Appの呼び出し自体の失敗はチャット側で接続不良として案内する。失効時は観測値を返さず、正常取得時は0%を保持する。
+
+### 通常Chatの模擬モード
+
+Pluginを有効にし、「トークン消費テスト」と明示すると、既存Workspace Appの `token_compression_simulator` が開く。仮想条件の変更と保存・再開は画面内で完結する。単体ブラウザー用とAppのMCPリソースには `npm run simulator:build -- <出力HTML>` で生成した同じHTMLを使用する。
 
 ## 通常Chatで観測できた項目
 

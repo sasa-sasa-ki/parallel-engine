@@ -45,10 +45,17 @@ function checkpointBrief(value: unknown) {
     return { id: brief(task.id, 100), receipt: task.receipt === null ? null : brief(task.receipt, 200) };
   });
   if (new Set(externalTasks.map(task => task.id)).size !== externalTasks.length) throw new Error("duplicate external task IDs");
+  const canonical = data.canonical === undefined ? undefined : record(data.canonical);
+  if (canonical && canonical.state !== "read-back" && canonical.state !== "pending") {
+    throw new Error("invalid canonical checkpoint state");
+  }
   return { goal: brief(data.goal), constraints: list(data.constraints), completed: list(data.completed),
     current: brief(data.current), pending: list(data.pending), unverified: list(data.unverified),
     references: list(data.references), pullRequests: list(data.pullRequests), ci: list(data.ci), externalTasks,
-    nextSafeAction: brief(data.nextSafeAction) };
+    nextSafeAction: brief(data.nextSafeAction),
+    ...(data.verification === undefined ? {} : { verification: list(data.verification) }),
+    ...(canonical ? { canonical: { ref: brief(canonical.ref), state: canonical.state } } : {}),
+  };
 }
 
 export async function saveCheckpoint(root: string, store: LocalStore, session: string, brief: unknown) {
@@ -57,7 +64,9 @@ export async function saveCheckpoint(root: string, store: LocalStore, session: s
   const git = await gitState(root);
   const checkpoint = { schema: "parallel-engine.landing/v1", state: "CHECKPOINTED", recordedAt: new Date().toISOString(), git, ...handoff };
   await store.landingCheckpoint(session, checkpoint);
-  return checkpoint;
+  const saved = await store.get("landing-" + session);
+  if (JSON.stringify(saved) !== JSON.stringify(checkpoint)) throw new Error("checkpoint readback did not match");
+  return { ...checkpoint, readBack: true };
 }
 
 export async function resumeCheckpoint(root: string, store: LocalStore, session: string) {
@@ -68,10 +77,11 @@ export async function resumeCheckpoint(root: string, store: LocalStore, session:
   const prior = record(stored.git);
   const git = await gitState(root);
   const gitNeedsReview = git.head !== prior.head || git.branch !== prior.branch || git.dirty || prior.dirty !== false;
-  const needsReconciliation = gitNeedsReview || handoff.externalTasks.length > 0;
+  const needsReconciliation = gitNeedsReview || handoff.externalTasks.length > 0
+    || !!handoff.canonical || handoff.ci.length > 0;
   return { recordedAt: stored.recordedAt, priorGit: prior, git, gitNeedsReview,
     requiresExternalStatus: handoff.externalTasks, needsReconciliation, handoff,
     nextSafeAction: needsReconciliation
-      ? "現行正本とGit・CIを再照合し、記録済みタスクの状態とreceiptを取得してから、保存済みの次工程を判断する。"
+      ? "現行正本とGit・CIを再照合し、記録済みタスクがあれば状態とreceiptを取得してから、保存済みの次工程を判断する。"
       : handoff.nextSafeAction };
 }

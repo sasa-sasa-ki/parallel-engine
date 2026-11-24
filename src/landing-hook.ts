@@ -2,12 +2,13 @@ import { createHash } from "node:crypto";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { basename, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { rolloutSource } from "./rollout-observation.ts";
-import { readLanding } from "./safe-landing.ts";
+import { rolloutSource, rolloutThreadId } from "./rollout-observation.ts";
+import { readLanding, type StageBudget } from "./safe-landing.ts";
 import { record } from "./usage-observation.ts";
+import { LocalStore } from "./store.ts";
 
 const actions: Record<string, string> = {
-  CAUTION: "消費速度と予定工程を確認し、取得範囲を絞る。",
+  CAUTION: "残量と予定工程を確認し、大型工程を見送る。",
   PREPARE: "大型工程の開始を見送り、変更・検証・task ID・次の操作を短く整理する。",
   LANDING: "新規工程を止め、安全な区切りまで最小の確認を行う。GitとCI、task ID/receipt、nextSafeActionをチェックポイントに保存し、未完了を報告する。",
 };
@@ -26,18 +27,20 @@ async function main() {
   if ((event !== "UserPromptSubmit" && event !== "PostToolUse" && event !== "PreCompact" && event !== "PostCompact")
     || typeof transcript !== "string"
     || !/^rollout-.*\.jsonl$/i.test(basename(transcript))) return;
-  const { assessment } = await readLanding(rolloutSource(transcript));
-  const state = assessment.state;
   const directory = fileURLToPath(new URL("../.parallel-state/codex-hook/", import.meta.url));
   const key = createHash("sha256").update(transcript).digest("hex");
   const file = join(directory, key + ".txt");
+  const thread = await rolloutThreadId(transcript).catch(() => null);
+  const store = new LocalStore(fileURLToPath(new URL("../.parallel-state/", import.meta.url)));
+  const stage = thread ? await store.get("landing-stage-" + thread).catch(() => null) as StageBudget | null : null;
+  const { assessment } = await readLanding(rolloutSource(transcript), stage);
+  const state = assessment.state;
   const previous = await readFile(file, "utf8").catch(() => "");
   if (previous === state || !previous && state === "NORMAL") return;
-  if (state === "CAUTION" && !assessment.reasons.some(reason => reason.endsWith("-threshold"))) return;
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, state, "utf8");
   if (state === "NORMAL") return;
-  const reasons = assessment.reasons.filter(reason => !reason.endsWith("-or-stale")).join(", ");
+  const reasons = assessment.reasons.join(", ");
   const message = `Safe Landing ${state} (${reasons})。${actions[state]}`;
   if (event === "PreCompact" || event === "PostCompact") console.log(JSON.stringify({ systemMessage: message }));
   else console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: message } }));

@@ -15,6 +15,7 @@ export type ContextUsage = {
   usedPct: number;
   observedAt: string;
 };
+export type RateTrend = { increasePct: number; intervalMs: number; observedAt: string };
 
 export type UsageObservation = {
   source: "codex-rollout" | "codex-app-server" | "unavailable";
@@ -22,6 +23,7 @@ export type UsageObservation = {
   sessionTokens: { value: number; observedAt: string } | null;
   shortTerm: RateWindow | null;
   longTerm: RateWindow | null;
+  rateTrends?: Partial<Record<"shortTerm" | "longTerm", RateTrend>>;
   contextGrowth: { tokensPerMinute: number; intervalMs: number; observedAt: string } | null;
   recentRequestTokens: { value: number; intervalMs: number; observedAt: string } | null;
   limitReportedAt: string | null;
@@ -108,8 +110,22 @@ export function applyRateLimits(usage: UsageObservation, value: unknown, observe
   for (const window of [rateWindow(row.primary, observedAt), rateWindow(row.secondary, observedAt)]) {
     if (!window) continue;
     // Name by the reported duration, not by position (a weekly-only plan can use primary).
-    if (window.windowMinutes <= 24 * 60) usage.shortTerm = window;
-    else usage.longTerm = window;
+    const key = window.windowMinutes <= 24 * 60 ? "shortTerm" : "longTerm";
+    const previous = usage[key];
+    const intervalMs = Date.parse(window.observedAt) - Date.parse(previous?.observedAt ?? "");
+    if (previous && intervalMs <= 0) continue;
+    const trends = usage.rateTrends ??= {};
+    if (previous?.resetsAt && previous.resetsAt === window.resetsAt && previous.windowMinutes === window.windowMinutes
+      && Date.parse(previous.observedAt) < Date.parse(previous.resetsAt) && Date.parse(observedAt) < Date.parse(previous.resetsAt)
+      && intervalMs <= 300_000 && window.usedPct > previous.usedPct) {
+      const priorTrend = trends[key];
+      const priorStart = priorTrend ? Date.parse(priorTrend.observedAt) - priorTrend.intervalMs : null;
+      const fullInterval = priorStart === null ? intervalMs : Date.parse(observedAt) - priorStart;
+      const keepPrior = priorTrend && fullInterval <= 300_000;
+      trends[key] = { increasePct: window.usedPct - previous.usedPct + (keepPrior ? priorTrend.increasePct : 0),
+        intervalMs: keepPrior ? fullInterval : intervalMs, observedAt };
+    } else if (previous?.usedPct !== window.usedPct || previous?.resetsAt !== window.resetsAt) delete trends[key];
+    usage[key] = window;
   }
   const reason = row.rateLimitReachedType ?? row.rate_limit_reached_type;
   if (typeof reason === "string" && reason.length) usage.limitReportedAt = observedAt;

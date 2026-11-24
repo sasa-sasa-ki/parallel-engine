@@ -35,7 +35,9 @@ test("workspace CLI reads local references and preserves evidence without extern
   assert.equal(JSON.parse(run("delta","log.txt","a".repeat(64)).stdout).baseAvailable,false);
   assert.equal(JSON.parse(run("usage").stdout).snapshot,null);
   assert.notEqual(run("usage","rollout.jsonl").status,0);
-  assert.deepEqual(JSON.parse(run("usage-status").stdout), { observation: null });
+  const unpublished = JSON.parse(run("usage-status").stdout);
+  assert.equal(unpublished.status, "unpublished");
+  assert.equal(unpublished.observation, null);
   assert.notEqual(run("usage-status","rollout.jsonl").status,0);
   const batch = run("batch", JSON.stringify([
     ["revision", "log.txt", projected.revision],
