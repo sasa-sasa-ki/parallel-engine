@@ -3,9 +3,11 @@ import { readFile, stat } from "node:fs/promises";
 import { profileChat } from "./chat-profiler.ts";
 import { LocalStore } from "./store.ts";
 import { formatTokenFooter, type CodexSnapshot } from "./token-profiler.ts";
-import { rolloutSource } from "./rollout-observation.ts";
+import { rolloutSource, rolloutThreadId } from "./rollout-observation.ts";
 import { publishedObservation } from "./published-observation.ts";
 import { resumeCheckpoint } from "./landing-checkpoint.ts";
+import { assessLanding } from "./safe-landing.ts";
+import { evidenceId } from "./compress.ts";
 
 async function main() {
   const [operation, ...paths] = process.argv.slice(2);
@@ -23,12 +25,18 @@ async function main() {
     const benchmark = benchmarkFile && JSON.parse(await readFile(benchmarkFile, "utf8"));
     const report = await analyzeCodexLogs([rollout]);
     const usage = await rolloutSource(rollout).read();
+    const threadId = await rolloutThreadId(rollout);
+    if (!threadId) throw new Error("selected Codex session is unavailable");
     if (report.sessions.length !== 1 || !report.sessions[0].cumulative) throw new Error("recorded Codex usage is unavailable");
     const store = new LocalStore();
     const checkpoint = options.length ? await resumeCheckpoint(process.cwd(), store, options[1]) : null;
     if (checkpoint?.gitNeedsReview) throw new Error("checkpoint Git state requires review");
+    const now = Date.now();
+    const assessment = assessLanding(usage, null, undefined, now);
+    if (!assessment.shortTerm && !assessment.longTerm && !assessment.context) throw new Error("no fresh observation to publish");
     const safe = publishedObservation({
-      schema: "parallel-engine.published-observation/v1", recordedAt: new Date().toISOString(), usage,
+      schema: "parallel-engine.published-observation/v1", recordedAt: new Date(now).toISOString(), usage,
+      expiresAt: new Date(now + 5 * 60_000).toISOString(), sessionRef: evidenceId(threadId),
       session: { observedAt: usage.sessionTokens?.observedAt, cumulative: report.cumulative,
         observed: report.observed, requests: report.sessions[0].requests },
       benchmark, checkpointedAt: checkpoint?.recordedAt,
@@ -39,7 +47,7 @@ async function main() {
     if (benchmarkFile && !safe.benchmark) throw new Error("invalid benchmark summary");
     if (checkpoint && !safe.checkpointedAt) throw new Error("checkpoint does not cover the selected observation time");
     await store.publishObservation(safe);
-    console.log(JSON.stringify({ published: true, recordedAt: safe.recordedAt }));
+    console.log(JSON.stringify({ published: true, recordedAt: safe.recordedAt, expiresAt: safe.expiresAt, sessionRef: safe.sessionRef }));
     return;
   }
   if (!paths.length || !["summary", "turns", "footer", "publish"].includes(operation)

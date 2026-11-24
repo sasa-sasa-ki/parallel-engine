@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { isAbsolute } from "node:path";
 import { observeAccountActivity, observeAppServer, record, type UsageSource } from "./usage-observation.ts";
+import { goalObservation } from "./context-lifecycle.ts";
 
 export function appServerUsageSource(executable: string): UsageSource {
   return { read: async () => {
@@ -18,7 +19,14 @@ export async function readAccountActivity(executable: string) {
 }
 
 /** Local stdio, existing Codex login, one read request and no model turn. */
-function readAppServer(executable: string, method: "account/rateLimits/read" | "account/usage/read") {
+export async function readThreadGoal(executable: string, threadId: string) {
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(threadId)) throw new Error("invalid thread ID");
+  const { reply, observedAt } = await readAppServer(executable, "thread/goal/get", { threadId });
+  return goalObservation(reply, threadId, observedAt);
+}
+
+function readAppServer(executable: string, method: "account/rateLimits/read" | "account/usage/read" | "thread/goal/get",
+  params?: { threadId: string }) {
   if (!isAbsolute(executable)) throw new Error("Codex executable requires an absolute path");
   return new Promise<{ reply: Record<string, unknown>; observedAt: string }>((resolve, reject) => {
     const child = spawn(executable, ["app-server", "--stdio"], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
@@ -46,7 +54,7 @@ function readAppServer(executable: string, method: "account/rateLimits/read" | "
       try { row = record(JSON.parse(line)); } catch { return; }
       if (row.id === 1 && row.result) {
         send({ method: "initialized" });
-        send({ id: 2, method });
+        send({ id: 2, method, params });
       } else if (row.id === 2 && row.result) {
         resolve({ reply: row, observedAt: new Date().toISOString() });
         close();

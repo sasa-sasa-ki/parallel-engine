@@ -6,6 +6,23 @@ import {
 
 const tailBytes = 1024 * 1024;
 
+export async function rolloutThreadId(path: string) {
+  const file = await open(path, "r");
+  try {
+    const buffer = Buffer.alloc(65536);
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+    const start = buffer.subarray(0, bytesRead);
+    const end = start.indexOf(10);
+    if (end < 0) return null;
+    const row = record(JSON.parse(start.subarray(0, end).toString("utf8")));
+    const id = record(row.payload).id;
+    return row.type === "session_meta" && typeof id === "string"
+      && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) ? id : null;
+  } finally {
+    await file.close();
+  }
+}
+
 export function rolloutSource(path: string): UsageSource {
   return { async read() {
     const file = await open(path, "r");

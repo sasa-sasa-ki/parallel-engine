@@ -40,6 +40,10 @@ export function publishedObservation(value: unknown) {
   const row = record(value);
   const recordedAt = observationTime(row.recordedAt);
   if (row.schema !== "parallel-engine.published-observation/v1" || !recordedAt) return null;
+  const expiresAt = observationTime(row.expiresAt);
+  const sessionRef = typeof row.sessionRef === "string" && /^[a-f0-9]{24}$/.test(row.sessionRef) ? row.sessionRef : null;
+  if ((row.expiresAt !== undefined || row.sessionRef !== undefined)
+    && (!expiresAt || !sessionRef || expiresAt <= recordedAt || Date.parse(expiresAt) - Date.parse(recordedAt) > 300_000)) return null;
   const input = record(row.usage);
   const context = record(input.context);
   const contextAt = observationTime(context.observedAt);
@@ -61,6 +65,7 @@ export function publishedObservation(value: unknown) {
   };
   return {
     schema: "parallel-engine.published-observation/v1" as const, recordedAt, usage, checkpointedAt,
+    ...(expiresAt ? { expiresAt, sessionRef } : {}),
     session: sessionAt && cumulative && observed && requests !== null
       ? { observedAt: sessionAt, cumulative, observed, requests } : null,
     benchmark: benchmark(row.benchmark),
@@ -71,23 +76,25 @@ export function observationForChat(value: unknown, now = Date.now()) {
   const snapshot = publishedObservation(value);
   if (!snapshot) return null;
   const current = assessLanding(snapshot.usage, null, undefined, now);
+  const expired = !!snapshot.expiresAt && (now >= Date.parse(snapshot.expiresAt) || now < Date.parse(snapshot.recordedAt));
   return {
     source: "owner-published-codex" as const,
     recordedAt: snapshot.recordedAt,
+    ...(snapshot.expiresAt ? { expiresAt: snapshot.expiresAt, sessionRef: snapshot.sessionRef, expired } : {}),
     assessedAt: new Date(now).toISOString(),
-    safeLanding: snapshot.checkpointedAt ? "CHECKPOINTED" : current.state,
+    safeLanding: expired ? null : snapshot.checkpointedAt ? "CHECKPOINTED" : current.state,
     checkpointedAt: snapshot.checkpointedAt,
-    canStartLargeStage: !snapshot.checkpointedAt && current.canStartLargeStage,
-    context: current.context,
-    shortTerm: current.shortTerm,
-    longTerm: current.longTerm,
+    canStartLargeStage: !expired && !snapshot.checkpointedAt && current.canStartLargeStage,
+    context: expired ? null : current.context,
+    shortTerm: expired ? null : current.shortTerm,
+    longTerm: expired ? null : current.longTerm,
     lastObservedAt: {
       context: snapshot.usage.context?.observedAt ?? null,
       shortTerm: snapshot.usage.shortTerm?.observedAt ?? null,
       longTerm: snapshot.usage.longTerm?.observedAt ?? null,
     },
-    recentRequestTokens: snapshot.usage.recentRequestTokens,
-    session: snapshot.session,
-    benchmark: snapshot.benchmark,
+    recentRequestTokens: expired ? null : snapshot.usage.recentRequestTokens,
+    session: expired ? null : snapshot.session,
+    benchmark: expired ? null : snapshot.benchmark,
   };
 }
