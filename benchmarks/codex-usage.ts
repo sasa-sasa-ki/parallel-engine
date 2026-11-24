@@ -8,14 +8,17 @@ import { answer, critical, extraTools, fixtureTool, historic, memory, projected,
 import { estimateTokenProxy } from "../src/tokens.ts";
 import { analyzeCodexLogs } from "../src/codex-usage.ts";
 import { calibrationKinds, calibrationText } from "./calibration-fixtures.ts";
+import { expandedSamples } from "./calibration-expanded.ts";
 import { rolloutSource } from "../src/rollout-observation.ts";
 import { assessLanding } from "../src/safe-landing.ts";
 
 const model = "gpt-6.2-sol";
 const effort = "high";
 const codex = process.argv[2];
-const calibrating = process.argv[3] === "--calibration";
-const rounds = calibrating ? 1 : Number(process.argv[3] ?? 2);
+const expanded = process.argv[3] === "--calibration-expanded";
+const calibrating = process.argv[3] === "--calibration" || expanded;
+const workflow = process.argv[3] === "--workflow";
+const rounds = calibrating || workflow ? 1 : Number(process.argv[3] ?? 2);
 if (!codex || !Number.isSafeInteger(rounds) || rounds < 1 || rounds > 5) {
   throw new Error("usage: node benchmarks/codex-usage.ts <absolute codex executable> [1..5 rounds]");
 }
@@ -68,6 +71,8 @@ function run(directory: string, mode: string, input: string, resume?: string) {
       uncached_input_tokens: usage.input_tokens - usage.cached_input_tokens,
     } : null,
     toolCalls: tools.length,
+    fixtureCalls: tools.filter(event => event.item.server === "fixture" && event.item.tool === "read_case"
+      && event.item.status === "completed" && !event.item.error).length,
     toolError: tools.some(event => /requires approval/.test(event.item.error?.message ?? "")) ? "approval_required" : null,
     fixtureRead: tools.length === 1 && tools[0].item.server === "fixture" && tools[0].item.tool === "read_case"
       && tools[0].item.status === "completed" && !tools[0].item.error,
@@ -92,8 +97,7 @@ async function readTurn(session: string | undefined) {
   };
 }
 
-async function calibrate() {
-  async function sample(mode: string) {
+async function calibrationSample(mode: string) {
     const directory = mkdtempSync(join(tmpdir(), "codex-calibration-"));
     try {
       const result = run(directory, mode, prompt);
@@ -110,18 +114,20 @@ async function calibrate() {
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
-  }
-  const controls = [await sample("base")];
+}
+
+async function calibrate() {
+  const controls = [await calibrationSample("base")];
   const entries: { kind: string; split: string; proxy: number; increment: number }[] = [];
   console.log(JSON.stringify({ model, effort, version, calibration: true, control: controls[0] }));
   for (const split of ["fit", "holdout"] as const) {
     for (const kind of calibrationKinds) {
       const fixture = measure(calibrationText(kind, split));
-      const sampleResult = await sample(`calibration:${split}:${kind}`);
+      const sampleResult = await calibrationSample(`calibration:${split}:${kind}`);
       entries.push({ kind, split, proxy: fixture.proxy, increment: sampleResult.increment });
       console.log(JSON.stringify({ kind, split, fixture, ...sampleResult }));
     }
-    controls.push(await sample("base"));
+    controls.push(await calibrationSample("base"));
     console.log(JSON.stringify({ control: controls.at(-1), following: split }));
   }
   const measurements = entries.map(row => {
@@ -142,8 +148,104 @@ async function calibrate() {
     heldOut, uncalibratedWape: weightedError("proxy"), calibratedWape: weightedError("calibratedEstimate") }));
 }
 
+async function calibrateExpanded() {
+  const kinds = Object.keys(expandedSamples);
+  const observations: { kind: string; index: number; proxy: number; actual: number; controlSpread: number }[] = [];
+  console.log(JSON.stringify({ model, effort, version, calibration: "expanded", kinds }));
+  let start = await calibrationSample("base");
+  console.log(JSON.stringify({ control: start, beforeBlock: 0 }));
+  for (const [block, indices] of [[0, 2], [3, 1]].entries()) {
+    const rows = [];
+    for (const kind of block === 0 ? kinds : kinds.toReversed()) {
+      for (const index of indices) {
+        const proxy = estimateTokenProxy(expandedSamples[kind][index]).tokens;
+        const sample = await calibrationSample(`calibration-expanded:${index}:${kind}`);
+        rows.push({ kind, index, proxy, increment: sample.increment });
+        console.log(JSON.stringify({ kind, index, proxy, ...sample }));
+      }
+    }
+    const end = await calibrationSample("base");
+    console.log(JSON.stringify({ control: end, afterBlock: block }));
+    const controlSpread = Math.abs(start.increment - end.increment);
+    const control = (start.increment + end.increment) / 2;
+    for (const { increment, ...row } of rows) observations.push({ ...row, actual: increment - control, controlSpread });
+    start = end;
+  }
+  const heldOut = kinds.flatMap(kind => {
+    const all = observations.filter(row => row.kind === kind);
+    const fit = all.filter(row => row.index < 2);
+    const test = all.filter(row => row.index >= 2);
+    if (all.some(row => row.actual <= 0)) return [];
+    const factor = fit.reduce((sum, row) => sum + row.actual, 0) / fit.reduce((sum, row) => sum + row.proxy, 0);
+    return test.map(row => ({ ...row, factor, calibrated: Math.round(row.proxy * factor) }));
+  });
+  const summarize = (rows: typeof heldOut, key: "proxy" | "calibrated") => {
+    if (!rows.length) return { n: 0, wape: null, bias: null, over: 0, under: 0, medianAbsoluteRelative: null, maxAbsoluteRelative: null };
+    const signed = rows.map(row => row[key] - row.actual);
+    const relative = rows.map((row, i) => Math.abs(signed[i]) / row.actual).sort((a, b) => a - b);
+    const total = rows.reduce((sum, row) => sum + row.actual, 0);
+    return { n: rows.length, wape: signed.reduce((sum, n) => sum + Math.abs(n), 0) / total,
+      bias: signed.reduce((sum, n) => sum + n, 0) / total,
+      over: signed.filter(n => n > 0).length, under: signed.filter(n => n < 0).length,
+      medianAbsoluteRelative: (relative[Math.floor((relative.length - 1) / 2)] + relative[Math.floor(relative.length / 2)]) / 2,
+      maxAbsoluteRelative: relative.at(-1) ?? null };
+  };
+  console.log(JSON.stringify({ scope: "incremental Codex MCP input including framing",
+    fitPerCategory: 2, holdoutPerCategory: 2, observations, heldOut,
+    proxy: summarize(heldOut, "proxy"), calibrated: summarize(heldOut, "calibrated"),
+    perCategory: kinds.map(kind => {
+      const rows = heldOut.filter(row => row.kind === kind);
+      return { kind, proxy: summarize(rows, "proxy"), calibrated: summarize(rows, "calibrated") };
+    }),
+  }));
+}
+
 if (calibrating) {
-  await calibrate();
+  if (expanded) await calibrateExpanded();
+  else await calibrate();
+  process.exit(0);
+}
+
+if (workflow) {
+  const order = [
+    { mode: "separate", history: "fresh" }, { mode: "batch", history: "fresh" },
+    { mode: "batch", history: "fresh" }, { mode: "separate", history: "fresh" },
+    { mode: "batch", history: "long" },
+  ];
+  console.log(JSON.stringify({ model, effort, version, workflow: "two read operations and resumed handoff", order }));
+  const expected = "UNIT-41 | E_CONFIG | owner approval | keep worker running";
+  const question = "Return the job ID, error code, retry gate, and worker handling exactly as four fields joined by ' | '. Use 'owner approval' and 'keep worker running' for those concepts if supported. Output only one line.";
+  for (const [index, { mode, history }] of order.entries()) {
+    const directory = mkdtempSync(join(tmpdir(), "codex-workflow-"));
+    try {
+      const setup = history === "long" ? run(directory, "workflow", ack + "\n" + historic) : null;
+      const setupTurn = setup ? await readTurn(setup.session) : null;
+      if (setup && (!setupTurn || setup.status !== 0 || setup.reply !== "ACK" || setup.toolCalls !== 0)) {
+        throw new Error("history setup failed");
+      }
+      const separate = mode === "separate";
+      const call = separate ? "Use fixture.read_case twice, in separate tool calls: ref guide, then ref run."
+        : "Use fixture.read_case once with ref bundle.";
+      const result = run(directory, "workflow", call + " " + question, setup?.session);
+      const turn = await readTurn(result.session);
+      const passed = result.status === 0 && !!turn && result.toolCalls === (separate ? 2 : 1)
+        && result.fixtureCalls === result.toolCalls && result.reply === expected;
+      console.log(JSON.stringify({ index, mode, history, observedInput: result.input,
+        durationMs: result.durationMs, toolCalls: result.toolCalls, turn, setupTurn, passed }));
+      if (!passed || !result.session) throw new Error(`workflow quality gate failed at case ${index}`);
+      if (index !== 1 && history !== "long") continue;
+      const followUp = run(directory, "workflow",
+        "No tools. Restate the gate and worker handling from your last verified answer only, joined by ' | '.", result.session);
+      const continuation = await readTurn(followUp.session ?? result.session);
+      const continuationPassed = followUp.status === 0 && !!continuation && followUp.toolCalls === 0
+        && followUp.reply === "owner approval | keep worker running";
+      console.log(JSON.stringify({ index, mode, history, phase: "follow-up", observedInput: followUp.input,
+        durationMs: followUp.durationMs, toolCalls: followUp.toolCalls, turn: continuation, passed: continuationPassed }));
+      if (!continuationPassed) throw new Error("workflow handoff quality gate failed");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
   process.exit(0);
 }
 

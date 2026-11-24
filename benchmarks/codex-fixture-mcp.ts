@@ -2,6 +2,7 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { compact } from "../src/compress.ts";
 import { calibrationKinds, calibrationText } from "./calibration-fixtures.ts";
+import { expandedSamples } from "./calibration-expanded.ts";
 
 export const answer = "ORBIT-42 | ERROR config.ts:17 | 承認待ち";
 export const critical = "case=ORBIT-42\nERROR config.ts:17\n状態=承認待ち";
@@ -19,6 +20,10 @@ export const fixtureTool = {
   name: "read_case", description: "Read the synthetic current case. Empty arguments.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
 };
+const guide = "Runtime handbook, §4: require owner approval before a second attempt. Do not stop the shared worker.";
+const runStatus = "CI receipt: case ORBIT-42, job UNIT-41, state failed, code E_CONFIG.";
+const workflowTool = { ...fixtureTool, description: "Read guide, run, or both in bundle.",
+  inputSchema: { type: "object", properties: { ref: { enum: ["guide", "run", "bundle"] } }, required: ["ref"], additionalProperties: false } };
 export const extraTools = Array.from({ length: 12 }, (_, i) => ({
   name: `unused_reference_${i}`,
   description: `Synthetic unrelated archive ${i}. These references do not describe the current case.`,
@@ -32,7 +37,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [operation, split, contentKind] = mode?.split(":") ?? [];
   const kind = calibrationKinds.find(value => value === contentKind);
   const calibration = operation === "calibration" && kind && (split === "fit" || split === "holdout")
-    ? calibrationText(kind, split) : null;
+    ? calibrationText(kind, split)
+    : operation === "calibration-expanded" && Object.hasOwn(expandedSamples, contentKind)
+      ? expandedSamples[contentKind][Number(split)] : null;
   const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of input) {
     const request = JSON.parse(line);
@@ -42,8 +49,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       protocolVersion: request.params.protocolVersion, capabilities: { tools: {} },
       serverInfo: { name: "synthetic-token-fixture", version: "1" },
     };
-    else if (request.method === "tools/list") result = { tools: mode === "definitions" ? [fixtureTool, ...extraTools] : [fixtureTool] };
-    else if (request.method === "tools/call" && request.params.name === fixtureTool.name) result = {
+    else if (request.method === "tools/list") result = {
+      tools: mode === "workflow" ? [workflowTool] : mode === "definitions" ? [fixtureTool, ...extraTools] : [fixtureTool],
+    };
+    else if (request.method === "tools/call" && request.params.name === fixtureTool.name && mode === "workflow") {
+      const ref = request.params.arguments?.ref;
+      const content = ref === "guide" ? guide : ref === "run" ? runStatus : ref === "bundle" ? guide + "\n" + runStatus : null;
+      result = content ? { content: [{ type: "text", text: content }] }
+        : { isError: true, content: [{ type: "text", text: "unknown synthetic reference" }] };
+    } else if (request.method === "tools/call" && request.params.name === fixtureTool.name) result = {
       content: [{ type: "text", text: (mode === "raw" ? raw : mode === "compressed" ? projected : critical)
         + (calibration ? `\n${calibration}` : "") }],
     };
