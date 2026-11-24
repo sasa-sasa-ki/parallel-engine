@@ -76,3 +76,7 @@ node src/cli.ts resume examples/local-source.json
 - `PARALLEL_SOURCE_ROOT` はアクセスを承認した単一のルート。未承認データの保存・公開は行わない。stdio候補をネットワークに直接公開しない。
 - `npm run mcp` / `npm run bench:context` / `npm run check`。benchは合成15課題の代理指標で、ChatGPT利用枠・実モデル品質の実測ではない。
 - 専門プロファイル、教育、接続の詳細は [docs/vc-paralell.md](docs/vc-paralell.md)。実際のモデル登録・128K本番評価、正本remote確認、横断取得、保持期限・MCPリモート運用は未了。
+
+### 通常ChatGPTの既存Workspace App接続（0.2.1候補）
+
+`project.run` から `context:call` を利用し、PCでの局所抽出・診断圧縮・根拠参照を行う。既存認証を再利用し、専用MCPを新規登録しなくても動作する経路。初期scopeは本repository。詳細は [docs/chatgpt-connection.md](docs/chatgpt-connection.md)。

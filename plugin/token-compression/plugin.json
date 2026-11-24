@@ -1,0 +1,25 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "token-compression",
+  "version": "0.2.1",
+  "description": "既存Workspace Appを通じてPC上で情報を圧縮・局所取得し、Plus / Highの設計と対話を維持する非公開ワークフロー。",
+  "author": {
+    "name": "sasa-sasa-ki"
+  },
+  "extensions": {
+    "com.openai": {
+      "apps": "./.app.json",
+      "interface": {
+        "displayName": "Token Compression",
+        "shortDescription": "PC上の省トークン処理",
+        "longDescription": "既存の認証済みWorkspace Appを利用し、対象ファイルの局所抽出、診断圧縮、リビジョン照合、根拠取得をPCで実行します。Highが設計と最終判断を担当し、専用v-cの利用は実機検証後に有効化します。",
+        "developerName": "sasa-sasa-ki",
+        "category": "Productivity",
+        "capabilities": [
+          "Interactive"
+        ],
+        "defaultPrompt": "必要な場合だけPC上で情報を圧縮し、根拠を維持してHighで判断してください。"
+      }
+    }
+  }
+}
