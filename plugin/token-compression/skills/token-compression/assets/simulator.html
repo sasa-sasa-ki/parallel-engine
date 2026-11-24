@@ -49,7 +49,7 @@
       <button type="button" id="advance">1 分進める</button>
       <button type="button" id="save">模擬チェックポイント保存</button>
       <button type="button" id="resume">保存地点から再開</button>
-      <button type="button" id="reset">初期値に戻す</button>
+      <button type="button" id="restore-defaults">初期値に戻す</button>
     </div>
   </form>
   <section aria-label="判定結果">
@@ -151,7 +151,7 @@ element("resume").onclick = () => {
   notice = `再開しました。保存時の判定 ${checkpoint.state}。`;
   render();
 };
-element("reset").onclick = () => { form.reset(); checkpointed = false; notice = ""; render(); };
+element("restore-defaults").onclick = () => { form.reset(); checkpointed = false; notice = ""; render(); };
 render();
 
 if (window.parent !== window) {
