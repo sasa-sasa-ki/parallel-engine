@@ -31,6 +31,38 @@ export interface UsageSource {
   read(): Promise<UsageObservation>;
 }
 
+/** Account activity is a separate series. The service does not label activity by client. */
+export function observeAccountActivity(value: unknown, observedAt: string) {
+  const time = observationTime(observedAt);
+  const data = record(record(value).result);
+  if (!time || !("summary" in data || "dailyUsageBuckets" in data)) return null;
+  const summary = record(data.summary);
+  const buckets = new Map<string, number>();
+  let invalidBuckets = false;
+  if (Array.isArray(data.dailyUsageBuckets)) {
+    for (const bucket of data.dailyUsageBuckets) {
+      const { startDate, tokens: value } = record(bucket);
+      const tokens = counter(value);
+      if (typeof startDate !== "string" || !/^\d{4}-\d\d-\d\d$/.test(startDate)
+        || observationTime(startDate)?.slice(0, 10) !== startDate || tokens === null || buckets.has(startDate)) {
+        invalidBuckets = true;
+        break;
+      }
+      buckets.set(startDate, tokens);
+    }
+  }
+  return {
+    source: "codex-app-server-account-activity" as const, observedAt: time, ordinaryChatCoverage: "unknown" as const,
+    summary: {
+      lifetimeTokens: counter(summary.lifetimeTokens), peakDailyTokens: counter(summary.peakDailyTokens),
+      longestRunningTurnSec: counter(summary.longestRunningTurnSec),
+      currentStreakDays: counter(summary.currentStreakDays), longestStreakDays: counter(summary.longestStreakDays),
+    },
+    dailyUsageBuckets: Array.isArray(data.dailyUsageBuckets) && !invalidBuckets
+      ? Array.from(buckets, ([startDate, tokens]) => ({ startDate, tokens })) : null,
+  };
+}
+
 export function emptyUsage(source: UsageObservation["source"] = "unavailable"): UsageObservation {
   return { source, context: null, sessionTokens: null, shortTerm: null, longTerm: null,
     contextGrowth: null, recentRequestTokens: null, limitReportedAt: null };

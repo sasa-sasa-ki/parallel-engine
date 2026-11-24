@@ -54,7 +54,7 @@ export function assessLanding(usage: UsageObservation, stage: StageBudget | null
   else floor(1, "context:unavailable-or-stale");
   for (const { key, window } of rates) {
     if (window) checkPct(key, window.usedPct);
-    else reasons.push(`${key}:unavailable-or-stale`);
+    else floor(1, `${key}:unavailable-or-stale`);
   }
   if (usage.limitReportedAt && fresh(usage.limitReportedAt, maxRateAgeMs)) floor(3, "service:limit-reported");
 
@@ -68,7 +68,7 @@ export function assessLanding(usage: UsageObservation, stage: StageBudget | null
   if (!Number.isSafeInteger(requiredTokens)) throw new Error("stage budget exceeds safe integer precision");
   if (context && context.remainingTokens <= requiredTokens) floor(3, "context:insufficient-landing-reserve");
   if (!context && stageTokens !== null && stageTokens >= reserveTokens) floor(2, "context:large-stage-without-observation");
-  return { state: states[level], reasons, canStartLargeStage: level < 2 && context !== null,
+  return { state: states[level], reasons, canStartLargeStage: level === 0,
     estimatedStageTokens: stageTokens, requiredContextTokens: requiredTokens,
     reserveTokens, stageBudget: stage, context, shortTerm: rates[0].window, longTerm: rates[1].window,
     coverage: {

@@ -9,13 +9,12 @@ import { compressionMetrics } from "./token-profiler.ts";
 const root=process.cwd();
 const store=new LocalStore(resolve(root,".parallel-state","context"));
 const call=createCompactTools(root,store);
-const [op,first,second,third,fourth]=process.argv.slice(2);
 function int(value:string|undefined):number|undefined {
   if(value===undefined)return undefined;
   if(!/^\d+$/.test(value))throw new Error("integer required");
   return Number(value);
 }
-async function main(){
+async function run([op,first,second,third,fourth]: string[]){
   let result:unknown;
   switch(op){
     case "project":
@@ -29,6 +28,9 @@ async function main(){
     case "usage":
       if(first!==undefined)throw new Error("usage does not accept arguments");
       result={snapshot:await new LocalStore(resolve(root,".parallel-state")).tokenSnapshot()}; break;
+    case "usage-status":
+      if(first!==undefined)throw new Error("usage-status does not accept arguments");
+      result={observation:await new LocalStore(resolve(root,".parallel-state")).codexObservation()}; break;
     case "diagnostics-profile":
     case "diagnostics": {
       const engine=new ContextEngine(root,store);
@@ -43,8 +45,38 @@ async function main(){
     }
     case "status":result=await call("delegate",{op,id:first});break;
     case "delegate": result=await call("delegate",{op:"run",ref:first,goal:second,maxChars:int(third)});break;
-    default:throw new Error("usage: context:call project|project-profile|lines|revision|delta|diagnostics|diagnostics-profile|evidence|usage|delegate|status");
+    default:throw new Error("usage: context:call project|project-profile|lines|revision|delta|diagnostics|diagnostics-profile|evidence|usage|usage-status|batch|delegate|status");
   }
+  return result;
+}
+
+async function batch(input: string | undefined) {
+  if (!input || Buffer.byteLength(input) > 4000) throw new Error("batch requires a single bounded JSON argument");
+  let operations: unknown;
+  try { operations = JSON.parse(input); } catch { throw new Error("invalid batch JSON"); }
+  if (!Array.isArray(operations) || operations.length < 1 || operations.length > 4) throw new Error("provide 1..4 read operations");
+  const lengths = { project: [2, 4], "project-profile": [2, 4], lines: [4, 5], revision: [3, 3], delta: [3, 4] };
+  for (const args of operations) {
+    if (!Array.isArray(args) || args.some(arg => typeof arg !== "string") || !Object.hasOwn(lengths, args[0])) {
+      throw new Error("unsupported batch operation");
+    }
+    const [min, max] = lengths[args[0] as keyof typeof lengths];
+    if (args.length < min || args.length > max) throw new Error("invalid batch arguments");
+    const budget = args[0] === "revision" ? undefined : args[0] === "lines" ? args[4] : args[3];
+    if (budget !== undefined && (int(budget) ?? 0) > 1600) throw new Error("batch maxChars must be at most 1600");
+  }
+  const results = [];
+  for (const args of operations) {
+    try { results.push({ result: await run(args) }); }
+    catch { results.push({ error: "read-unavailable" }); }
+  }
+  return { results };
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  if (args[0] === "batch" && args.length !== 2) throw new Error("batch accepts one JSON argument");
+  const result = args[0] === "batch" ? await batch(args[1]) : await run(args);
   console.log(JSON.stringify(result));
   if(result && typeof result==="object" && "status" in result && result.status==="failed")process.exitCode=2;
 }

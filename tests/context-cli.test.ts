@@ -35,6 +35,20 @@ test("workspace CLI reads local references and preserves evidence without extern
   assert.equal(JSON.parse(run("delta","log.txt","a".repeat(64)).stdout).baseAvailable,false);
   assert.equal(JSON.parse(run("usage").stdout).snapshot,null);
   assert.notEqual(run("usage","rollout.jsonl").status,0);
+  assert.deepEqual(JSON.parse(run("usage-status").stdout), { observation: null });
+  assert.notEqual(run("usage-status","rollout.jsonl").status,0);
+  const batch = run("batch", JSON.stringify([
+    ["revision", "log.txt", projected.revision],
+    ["project", "../log.txt", "ERROR"],
+    ["lines", "log.txt", "201", "201"],
+  ]));
+  assert.equal(batch.status, 0, batch.stderr);
+  const results = JSON.parse(batch.stdout).results;
+  assert.equal(results[0].result.unchanged, false);
+  assert.deepEqual(results[1], {error: "read-unavailable"});
+  assert.match(results[2].result.excerpt, /承認待ち/);
+  assert.notEqual(run("batch", JSON.stringify([["delegate", "log.txt", "review"]])).status, 0);
+  assert.notEqual(run("batch", JSON.stringify([["project", "log.txt", "ERROR", "1601"]])).status, 0);
   assert.notEqual(run("project","../log.txt","ERROR").status,0);
   assert.notEqual(run("project","log.txt:private","ERROR").status,0);
   const privateId = "b".repeat(24);

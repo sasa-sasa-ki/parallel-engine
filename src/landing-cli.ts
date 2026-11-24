@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { appServerUsageSource } from "./app-server-usage.ts";
+import { appServerUsageSource, readAccountActivity } from "./app-server-usage.ts";
 import { resumeCheckpoint, saveCheckpoint } from "./landing-checkpoint.ts";
 import { rolloutSource } from "./rollout-observation.ts";
 import { assessLanding, defaultLandingPolicy, readLanding, type LandingPolicy, type StageBudget } from "./safe-landing.ts";
@@ -21,12 +21,14 @@ async function main() {
     result = { usage, assessment: assessLanding(usage) };
   } else if (operation === "account" && first && !second) {
     result = await readLanding(appServerUsageSource(first));
+  } else if (operation === "account-activity" && first && !second) {
+    result = await readAccountActivity(first);
   } else if (operation === "checkpoint" && first && second && !third) {
     result = await saveCheckpoint(root, store, first, JSON.parse(await readFile(second, "utf8")));
   } else if (operation === "resume" && first && !second) {
     result = await resumeCheckpoint(root, store, first);
   } else {
-    throw new Error("usage: landing-cli status <rollout> [stage.json] [policy.json] | account <codex executable> | account-snapshot <reply.json> <observedAt> | checkpoint <session> <brief.json> | resume <session>");
+    throw new Error("usage: landing-cli status <rollout> [stage.json] [policy.json] | account|account-activity <codex executable> | account-snapshot <reply.json> <observedAt> | checkpoint <session> <brief.json> | resume <session>");
   }
   console.log(JSON.stringify(result));
 }

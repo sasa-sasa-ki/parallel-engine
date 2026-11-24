@@ -1,8 +1,11 @@
 import { analyzeCodexLogs } from "./codex-usage.ts";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { profileChat } from "./chat-profiler.ts";
 import { LocalStore } from "./store.ts";
 import { formatTokenFooter, type CodexSnapshot } from "./token-profiler.ts";
+import { rolloutSource } from "./rollout-observation.ts";
+import { publishedObservation } from "./published-observation.ts";
+import { resumeCheckpoint } from "./landing-checkpoint.ts";
 
 async function main() {
   const [operation, ...paths] = process.argv.slice(2);
@@ -10,9 +13,38 @@ async function main() {
     console.log(JSON.stringify(profileChat(JSON.parse(await readFile(paths[0], "utf8")))));
     return;
   }
+  if (operation === "publish-status") {
+    const [rollout, ...options] = paths;
+    const benchmarkFile = options[0] && options[0] !== "--checkpoint" ? options.shift() : undefined;
+    if (!rollout || (options.length && (options.length !== 2 || options[0] !== "--checkpoint"))) {
+      throw new Error("publish-status requires one rollout, optional benchmark and optional --checkpoint ID");
+    }
+    if (!(await stat(rollout)).isFile()) throw new Error("one selected rollout file is required");
+    const benchmark = benchmarkFile && JSON.parse(await readFile(benchmarkFile, "utf8"));
+    const report = await analyzeCodexLogs([rollout]);
+    const usage = await rolloutSource(rollout).read();
+    if (report.sessions.length !== 1 || !report.sessions[0].cumulative) throw new Error("recorded Codex usage is unavailable");
+    const store = new LocalStore();
+    const checkpoint = options.length ? await resumeCheckpoint(process.cwd(), store, options[1]) : null;
+    if (checkpoint?.gitNeedsReview) throw new Error("checkpoint Git state requires review");
+    const safe = publishedObservation({
+      schema: "parallel-engine.published-observation/v1", recordedAt: new Date().toISOString(), usage,
+      session: { observedAt: usage.sessionTokens?.observedAt, cumulative: report.cumulative,
+        observed: report.observed, requests: report.sessions[0].requests },
+      benchmark, checkpointedAt: checkpoint?.recordedAt,
+    });
+    if (!safe?.session || report.cumulative.total_tokens !== usage.sessionTokens?.value) {
+      throw new Error("session changed during publication; retry with a stable observation");
+    }
+    if (benchmarkFile && !safe.benchmark) throw new Error("invalid benchmark summary");
+    if (checkpoint && !safe.checkpointedAt) throw new Error("checkpoint does not cover the selected observation time");
+    await store.publishObservation(safe);
+    console.log(JSON.stringify({ published: true, recordedAt: safe.recordedAt }));
+    return;
+  }
   if (!paths.length || !["summary", "turns", "footer", "publish"].includes(operation)
     || (["footer", "publish"].includes(operation) && paths.length !== 1)) {
-    throw new Error("usage: node src/profiler-cli.ts summary|turns <rollout files or directories> | footer|publish <one rollout> | chat <visible samples.json>");
+    throw new Error("usage: node src/profiler-cli.ts summary|turns <rollout files or directories> | footer|publish <one rollout> | publish-status <one rollout> [benchmark.json] [--checkpoint ID] | chat <visible samples.json>");
   }
   const start = performance.now();
   const { sessions, ...totals } = await analyzeCodexLogs(paths);
