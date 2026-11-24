@@ -41,6 +41,14 @@ export interface Receipt {
   estimatedInputTokens: number;
   estimatedReturnedTokens: number;
   tokenEstimateMethod?: "language-aware-uncalibrated-v1";
+  tokenProfile?: {
+    scope: "local-processing";
+    processedInputBytes: number;
+    estimatedProcessedInputTokens: number;
+    renderedSummaryBytes: number;
+    estimatedRenderedSummaryTokens: number;
+    inputMetricsPartial: boolean;
+  };
   durationMs: number;
   resumed?: boolean;
   inputMetricsPartial?: boolean;
@@ -51,6 +59,7 @@ export interface InferenceProvider {
 export interface EngineOptions {
   inferenceSlots?: number;
   logicalAgents?: number;
+  profileTokens?: boolean;
   provider?: InferenceProvider;
   resolveInput?: (ref: string) => Promise<string>;
   onCheckpoint?: (completed: StepOutput[], fingerprint: string) => Promise<void>;

@@ -22,7 +22,7 @@ for await(const line of input){
     if(message.method==="initialize"){
       const requested=message.params?.protocolVersion;
       initialized=true;
-      reply({id,result:{protocolVersion:supported.includes(requested)?requested:supported.at(-1),capabilities:{tools:{}},serverInfo:{name:"token-compression",version:"0.2.0"}}});
+      reply({id,result:{protocolVersion:supported.includes(requested)?requested:supported.at(-1),capabilities:{tools:{}},serverInfo:{name:"token-compression",version:"0.2.2"}}});
     }else if(message.method==="ping"){reply({id,result:{}});}
     else if(!initialized){reply({id,error:{code:-32002,message:"Not initialized"}});}
     else if(message.method==="tools/list"){reply({id,result:{tools:toolDefinitions}});}

@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Receipt, StepOutput } from "./types.ts";
+import { validateSnapshot, type CodexSnapshot } from "./token-profiler.ts";
 
 const SAFE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 export class LocalStore {
@@ -24,6 +25,18 @@ export class LocalStore {
   }
   async evidence(id:string,text:string):Promise<void>{
     await this.save("evidence-"+id,{text,createdAt:new Date().toISOString()});
+  }
+  async publishTokenSnapshot(snapshot:CodexSnapshot):Promise<void>{
+    const safe = validateSnapshot(snapshot);
+    if (!safe) throw new Error("invalid token snapshot");
+    await this.save("published-token-usage", safe);
+  }
+  async tokenSnapshot():Promise<CodexSnapshot | null>{
+    try { return validateSnapshot(await this.get("published-token-usage")); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT" || error instanceof SyntaxError) return null;
+      throw new Error("published token snapshot unavailable");
+    }
   }
   async get(id:string):Promise<unknown>{
     const raw=await readFile(this.path(id),"utf8");
