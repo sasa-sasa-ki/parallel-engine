@@ -14,7 +14,7 @@ export class LocalStore {
   private async save(id:string,content: unknown):Promise<void>{
     await mkdir(this.root,{recursive:true});
     const file=this.path(id), temp=file+"."+process.pid+"."+Math.random().toString(36).slice(2)+".tmp";
-    await writeFile(temp,JSON.stringify(content),{encoding:"utf8",flag:"wx"});
+    await writeFile(temp,JSON.stringify(content),{encoding:"utf8",flag:"wx",flush:true});
     await rename(temp,file);
   }
   async checkpoint(id:string,steps:StepOutput[],fingerprint?:string):Promise<void>{
@@ -37,6 +37,9 @@ export class LocalStore {
       if ((error as NodeJS.ErrnoException).code === "ENOENT" || error instanceof SyntaxError) return null;
       throw new Error("published token snapshot unavailable");
     }
+  }
+  async landingCheckpoint(session: string, checkpoint: unknown): Promise<void> {
+    await this.save("landing-" + session, checkpoint);
   }
   async get(id:string):Promise<unknown>{
     const raw=await readFile(this.path(id),"utf8");
