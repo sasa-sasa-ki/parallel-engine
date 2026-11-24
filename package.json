@@ -13,7 +13,6 @@
     "start": "node src/cli.ts",
     "mcp": "node src/mcp-stdio.ts",
     "bench:context": "node benchmarks/context-smoke.ts",
-    "context:call": "node src/context-cli.ts",
-    "tokens": "node src/profiler-cli.ts"
+    "context:call": "node src/context-cli.ts"
   }
 }

@@ -6,7 +6,7 @@ async function main() {
   const [operation, ...paths] = process.argv.slice(2);
   if (!paths.length || !["summary", "turns", "footer", "publish"].includes(operation)
     || (["footer", "publish"].includes(operation) && paths.length !== 1)) {
-    throw new Error("usage: npm run tokens -- summary|turns <rollout files or directories> | footer|publish <one rollout>");
+    throw new Error("usage: node src/profiler-cli.ts summary|turns <rollout files or directories> | footer|publish <one rollout>");
   }
   const start = performance.now();
   const { sessions, ...totals } = await analyzeCodexLogs(paths);
