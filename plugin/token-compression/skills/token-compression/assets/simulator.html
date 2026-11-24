@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Soft Landing シミュレーター</title>
+<style>
+  :root { color-scheme: light dark; font: 15px/1.45 system-ui,sans-serif; --line: #7d879455; --accent: #477de1; }
+  body { margin: 0; padding: 16px; }
+  main { max-width: 740px; margin: auto; }
+  header, article, .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  header { justify-content: space-between; }
+  h1 { font-size: 1.3rem; margin: 0; }
+  h2 { font-size: 1rem; margin: 0 0 8px; }
+  p { margin: 8px 0; }
+  section, fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 12px 0; }
+  legend { padding-inline: 5px; font-weight: 600; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(155px,1fr)); gap: 10px; }
+  label { display: grid; gap: 4px; font-size: .88rem; }
+  input, select, button { font: inherit; color: inherit; background: Canvas; border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; }
+  input { width: 100%; box-sizing: border-box; }
+  button { cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); }
+  progress { accent-color: var(--accent); width: 100%; }
+  #state { font-weight: 750; letter-spacing: .04em; }
+  #state[data-level="LANDING"] { color: light-dark(#a22326,#ff9494); }
+  #state[data-level="PREPARE"] { color: light-dark(#815000,#ffd187); }
+  dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; margin: 8px 0 0; }
+  dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
+  small { opacity: .85; }
+</style>
+<main>
+  <header><h1>Soft Landing シミュレーター</h1><small>模擬モード</small></header>
+  <p>仮想トークンで着地を演習します。実測値、利用枠、正本へのアクセスはありません。</p>
+  <form id="controls">
+    <fieldset>
+      <legend>仮想予算</legend>
+      <div class="fields">
+        <label>総予算（tokens）<input id="total" type="number" min="1" max="1000000000" value="100000" required></label>
+        <label>残量（tokens）<input id="left" type="number" min="0" value="47000" required></label>
+        <label>消費速度（tokens / 分）<input id="speed" type="number" min="0" max="1000000000" value="3000" required></label>
+        <label>工程予算（tokens）<input id="stage" type="number" min="0" max="1000000000" value="9500" required></label>
+        <label>工程時間（分）<input id="minutes" type="number" min="0" max="60" value="3" required></label>
+        <label>着地予備量（tokens）<input id="reserve" type="number" min="1" max="1000000000" value="4000" required></label>
+        <label>残量観測<select id="scenario"><option value="normal">正常</option><option value="missing">取得不能</option><option value="expired">失効</option><option value="drop">急減</option></select></label>
+      </div>
+    </fieldset>
+    <div class="actions">
+      <button type="button" id="advance">1 分進める</button>
+      <button type="button" id="save">模擬チェックポイント保存</button>
+      <button type="button" id="resume">保存地点から再開</button>
+      <button type="button" id="reset">初期値に戻す</button>
+    </div>
+  </form>
+  <section aria-label="判定結果">
+    <article><output id="state" aria-live="polite"></output><span id="remaining"></span></article>
+    <progress id="usage-meter" max="100" aria-label="仮想予算の使用率"></progress>
+    <p id="reason"></p><p id="next"></p>
+    <p id="checkpoint" aria-live="polite"></p>
+  </section>
+  <section><h2>観測範囲の疑似トークン内訳</h2><small>工程入力に対する例示配分</small><dl id="breakdown"></dl></section>
+</main>
+<script>
+/* LANDING_POLICY */
+const ids = ["total", "left", "speed", "stage", "minutes", "reserve", "scenario"];
+const element = id => document.getElementById(id);
+const form = element("controls");
+const storageKey = "token-compression-simulator-v1";
+const names = { NORMAL: "予定の工程を開始できます。", CAUTION: "大型工程を見送り、観測と工程予算を確認します。",
+  PREPARE: "新規工程を見送り、最小検証と引継ぎを準備します。", LANDING: "新規工程を停止し、模擬チェックポイントを保存します。",
+  CHECKPOINTED: "保存時の判定と再開地点を読み戻せます。" };
+const labels = { context: "仮想コンテキスト", shortTerm: "仮想短期枠", longTerm: "仮想長期枠", rate: "仮想利用枠" };
+const messages = { unavailable: "取得不能", expired: "観測失効", "caution-threshold": "注意閾値に到達",
+  "prepare-threshold": "着地準備の閾値に到達", "landing-threshold": "着地閾値に到達", "rapid-decline": "残量が急減",
+  "stage-forecast": "工程中に閾値へ到達する見込み", "insufficient-landing-reserve": "工程と着地の予備量を確保できない",
+  "large-stage-without-observation": "観測不足のため大型工程を抑制" };
+let checkpoint = null, checkpointed = false, notice = "";
+const format = value => Intl.NumberFormat("ja-JP").format(value);
+const values = () => Object.fromEntries(ids.map(id => [id, id === "scenario" ? element(id).value : element(id).valueAsNumber]));
+const restore = data => { for (const id of ids) element(id).value = data[id]; };
+function assessment(data) {
+  const now = Date.now(), observedAt = new Date(data.scenario === "expired" ? now - 16 * 60_000 : now).toISOString();
+  const usage = emptyUsage(), used = data.total - data.left;
+  if (data.scenario !== "missing") {
+    usage.context = contextUsage(data.total, used, observedAt);
+    usage.contextGrowth = { tokensPerMinute: data.speed, intervalMs: 60_000, observedAt };
+    usage.shortTerm = { usedPct: used / data.total * 100, windowMinutes: 300,
+      resetsAt: new Date(now + 300 * 60_000).toISOString(), observedAt };
+    usage.longTerm = { usedPct: 0, windowMinutes: 10080, resetsAt: null, observedAt };
+    if (data.scenario === "drop") usage.rateTrends = { shortTerm: { increasePct: 15, intervalMs: 60_000, observedAt } };
+  }
+  return assessLanding(usage, { additionalContextTokens: data.stage, toolCalls: 0, contextTokensPerTool: 0, durationMinutes: data.minutes },
+    { ...defaultLandingPolicy, reserveTokens: data.reserve }, now);
+}
+function render() {
+  const data = values();
+  element("left").max = data.total;
+  const valid = form.checkValidity();
+  const result = valid ? assessment(data) : null;
+  const state = checkpointed ? "CHECKPOINTED" : result?.state;
+  element("state").textContent = state ?? "入力を確認";
+  element("state").dataset.level = state ?? "";
+  element("remaining").textContent = result?.context ? `残量 ${format(data.left)} / ${format(data.total)} tokens` : "残量 取得不能";
+  if (result?.context) element("usage-meter").value = result.context.usedPct;
+  else element("usage-meter").removeAttribute("value");
+  element("reason").textContent = result?.reasons.map(item => {
+    const [source, reason] = item.split(":");
+    return `${labels[source] ?? source} — ${messages[reason] ?? reason}`;
+  }).join("・") ?? "";
+  element("next").textContent = names[state] ?? "";
+  element("checkpoint").textContent = notice;
+  element("advance").disabled = !valid || !result.canStartNewStage || checkpointed;
+  element("save").disabled = !valid;
+  element("resume").disabled = !checkpoint;
+  const budget = result?.estimatedStageTokens ?? 0;
+  let assigned = 0;
+  const parts = [["入力・履歴", .35], ["MCP 定義・引数・結果", .30], ["正本・Web・作業ログ", .20], ["回答", null]];
+  element("breakdown").replaceChildren(...parts.flatMap(([label, share]) => {
+    const tokens = share === null ? budget - assigned : Math.floor(budget * share);
+    assigned += tokens;
+    const name = document.createElement("dt"), value = document.createElement("dd");
+    name.textContent = label; value.textContent = `${format(tokens)} tokens`;
+    return [name, value];
+  }));
+}
+function storeCheckpoint(data) {
+  if (window.openai?.setWidgetState) window.openai.setWidgetState({ tokenCompressionSimulator: data });
+  else try { localStorage.setItem(storageKey, JSON.stringify(data)); } catch { /* The current iframe retains the session. */ }
+}
+try {
+  const saved = window.openai?.widgetState?.tokenCompressionSimulator ?? JSON.parse(localStorage.getItem(storageKey));
+  if (saved?.values && ids.every(id => Object.hasOwn(saved.values, id)) && Object.hasOwn(names, saved.state)) {
+    checkpoint = saved;
+    notice = `保存済みの仮想状態 ${checkpoint.state} を再開できます。`;
+  }
+} catch { /* Storage is optional inside a sandbox. */ }
+form.addEventListener("submit", event => event.preventDefault());
+form.addEventListener("input", () => { checkpointed = false; notice = ""; render(); });
+element("advance").onclick = () => { const data = values(); element("left").value = Math.max(0, data.left - data.speed); render(); };
+element("save").onclick = () => {
+  const data = values();
+  checkpoint = { values: data, state: assessment(data).state };
+  storeCheckpoint(checkpoint);
+  checkpointed = true;
+  notice = `保存時の判定 ${checkpoint.state}。再開時に同じ模擬条件を読み戻します。`;
+  render();
+};
+element("resume").onclick = () => {
+  restore(checkpoint.values);
+  checkpointed = false;
+  notice = `再開しました。保存時の判定 ${checkpoint.state}。`;
+  render();
+};
+element("reset").onclick = () => { form.reset(); checkpointed = false; notice = ""; render(); };
+render();
+
+if (window.parent !== window) {
+  // MCP Apps lifecycle messages only. All simulation stays in this frame.
+  const send = message => window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  const init = "token-compression-init";
+  let hostReady = false;
+  let lastHeight;
+  let observer;
+  const resize = () => {
+    const height = Math.ceil(document.querySelector("main").getBoundingClientRect().height) + 32;
+    if (height === lastHeight) return;
+    lastHeight = height;
+    send({ method: "ui/notifications/size-changed", params: { height } });
+  };
+  window.addEventListener("message", event => {
+    const data = event.data;
+    if (event.source !== window.parent || data?.jsonrpc !== "2.0") return;
+    if (!hostReady && data.id === init && data.result) {
+      hostReady = true;
+      send({ method: "ui/notifications/initialized" });
+      observer = new ResizeObserver(resize);
+      observer.observe(document.querySelector("main"));
+    }
+    if (hostReady && data.method === "ui/resource-teardown" && data.id != null) {
+      observer.disconnect();
+      send({ id: data.id, result: {} });
+    }
+  });
+  send({ id: init, method: "ui/initialize", params: {
+    protocolVersion: "2026-01-26", appInfo: { name: "Token Compression Simulator", version: "0.2.6" },
+    appCapabilities: {},
+  } });
+}
+</script>
+</html>
