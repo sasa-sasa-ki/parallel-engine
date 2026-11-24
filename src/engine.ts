@@ -22,7 +22,8 @@ export function validatePacket(packet: WorkPacket): void {
       throw new Error("maxOutputChars outside 40..4000");
     if (typeof step.input === "string" && step.input.length > 400000) throw new Error("step input too large");
     if (step.input !== undefined && step.inputRef !== undefined) throw new Error("input and inputRef cannot coexist");
-    if (step.inputRef !== undefined && (typeof step.inputRef !== "string" || !/^[^\\\\:\\0]+$/.test(step.inputRef) || step.inputRef.startsWith("/") || step.inputRef.split(/[\\\\/]/).some(segment => segment === ".." || segment === "." || segment === "")))
+    if (step.inputRef !== undefined && (typeof step.inputRef !== "string" || /[\\:\0]/.test(step.inputRef)
+      || step.inputRef.split("/").some(segment => segment === ".." || segment === "." || segment === "")))
       throw new Error("invalid inputRef");
     if (step.kind === "infer" && !["FAST","STANDARD","CODING-SPECIALIST","REASON-REVIEW"].includes(step.role || ""))
       throw new Error("infer requires a known role");

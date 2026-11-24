@@ -4,6 +4,8 @@ import { LocalStore } from "./store.ts";
 import { evidenceId } from "./compress.ts";
 import { resolve } from "node:path";
 import { compressionMetrics } from "./token-profiler.ts";
+import { reconcileCheckout, runRecipe } from "./workflow-recipe.ts";
+import { selectContext } from "./adaptive-context.ts";
 
 /** Bounded CLI for the existing, authenticated Workspace App project.run action. */
 const root=process.cwd();
@@ -75,6 +77,19 @@ async function batch(input: string | undefined) {
 
 async function main() {
   const args = process.argv.slice(2);
+  if (args[0] === "recipe") {
+    if (args.length !== 3) throw new Error("recipe requires a fixed name and one bounded argument");
+    const context = new ContextEngine(root, store);
+    const result = args[1] === "reconcile-checkout"
+      ? await reconcileCheckout(root, context, store, args[2]) : await runRecipe(context, store, args[1], args[2]);
+    console.log(JSON.stringify(result));
+    return;
+  }
+  if (args[0] === "adaptive") {
+    if (args.length !== 2 || Buffer.byteLength(args[1]) > 1600) throw new Error("adaptive requires one bounded JSON argument");
+    console.log(JSON.stringify(selectContext(JSON.parse(args[1]))));
+    return;
+  }
   if (args[0] === "batch" && args.length !== 2) throw new Error("batch accepts one JSON argument");
   const result = args[0] === "batch" ? await batch(args[1]) : await run(args);
   console.log(JSON.stringify(result));
