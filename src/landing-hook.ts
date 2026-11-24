@@ -23,7 +23,8 @@ async function main() {
   const input = record(JSON.parse(Buffer.concat(chunks).toString("utf8")));
   const event = input.hook_event_name;
   const transcript = input.transcript_path;
-  if ((event !== "UserPromptSubmit" && event !== "PostToolUse") || typeof transcript !== "string"
+  if ((event !== "UserPromptSubmit" && event !== "PostToolUse" && event !== "PreCompact" && event !== "PostCompact")
+    || typeof transcript !== "string"
     || !/^rollout-.*\.jsonl$/i.test(basename(transcript))) return;
   const { assessment } = await readLanding(rolloutSource(transcript));
   const state = assessment.state;
@@ -37,8 +38,9 @@ async function main() {
   await writeFile(file, state, "utf8");
   if (state === "NORMAL") return;
   const reasons = assessment.reasons.filter(reason => !reason.endsWith("-or-stale")).join(", ");
-  console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: event,
-    additionalContext: `Safe Landing ${state} (${reasons})。${actions[state]}` } }));
+  const message = `Safe Landing ${state} (${reasons})。${actions[state]}`;
+  if (event === "PreCompact" || event === "PostCompact") console.log(JSON.stringify({ systemMessage: message }));
+  else console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: message } }));
 }
 
 // Advisory only. Never block a tool, write external state, or echo transcript data.

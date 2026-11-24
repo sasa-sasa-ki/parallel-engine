@@ -7,11 +7,13 @@ const exec = promisify(execFile);
 const id = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$/;
 
 async function git(root: string, args: string[]) {
-  const { stdout } = await exec("git", ["--no-optional-locks", "-C", root, ...args], { timeout: 3000, maxBuffer: 1024 * 1024 });
+  const { stdout } = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", root, ...args], {
+    timeout: 3000, maxBuffer: 1024 * 1024,
+  });
   return stdout;
 }
 
-async function gitState(root: string) {
+export async function gitState(root: string) {
   const [branch, head, status] = await Promise.all([
     git(root, ["rev-parse", "--abbrev-ref", "HEAD"]),
     git(root, ["rev-parse", "--verify", "HEAD"]),

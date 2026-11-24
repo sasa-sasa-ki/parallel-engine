@@ -19,10 +19,12 @@ export type StageBudget = {
   toolCalls: number;
   contextTokensPerTool: number;
   durationMinutes: number;
+  expectedGoalTokens?: number;
 };
 
 export function assessLanding(usage: UsageObservation, stage: StageBudget | null = null,
-  policy: LandingPolicy = defaultLandingPolicy, now = Date.now()) {
+  policy: LandingPolicy = defaultLandingPolicy, now = Date.now(),
+  goal?: { observedAt: string; status: string; tokenBudget: number | null; tokensUsed: number } | null) {
   const { cautionPct, preparePct, landingPct, reserveTokens, maxContextAgeMs, maxRateAgeMs } = policy;
   if (!(0 < cautionPct && cautionPct < preparePct && preparePct < landingPct && landingPct <= 100)
     || ![reserveTokens, maxContextAgeMs, maxRateAgeMs].every(n => Number.isSafeInteger(n) && n > 0)) {
@@ -30,7 +32,9 @@ export function assessLanding(usage: UsageObservation, stage: StageBudget | null
   }
   if (stage && (![stage.additionalContextTokens, stage.toolCalls, stage.contextTokensPerTool, stage.durationMinutes]
     .every(n => Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER)
-    || !Number.isSafeInteger(stage.toolCalls))) throw new Error("invalid stage budget");
+    || !Number.isSafeInteger(stage.toolCalls)
+    || (stage.expectedGoalTokens !== undefined && (!Number.isSafeInteger(stage.expectedGoalTokens) || stage.expectedGoalTokens < 0))))
+    throw new Error("invalid stage budget");
 
   const reasons: string[] = [];
   let level = 0;
@@ -68,9 +72,18 @@ export function assessLanding(usage: UsageObservation, stage: StageBudget | null
   if (!Number.isSafeInteger(requiredTokens)) throw new Error("stage budget exceeds safe integer precision");
   if (context && context.remainingTokens <= requiredTokens) floor(3, "context:insufficient-landing-reserve");
   if (!context && stageTokens !== null && stageTokens >= reserveTokens) floor(2, "context:large-stage-without-observation");
+  const currentGoal = goal && fresh(goal.observedAt, maxContextAgeMs) ? goal : null;
+  const goalTokensLeft = currentGoal?.tokenBudget == null ? null : Math.max(0, currentGoal.tokenBudget - currentGoal.tokensUsed);
+  if (currentGoal?.status === "budgetLimited" || (currentGoal?.status === "active" && goalTokensLeft === 0))
+    floor(3, "goal:budget-exhausted");
+  else if (currentGoal?.status === "active" && goalTokensLeft !== null && stage?.expectedGoalTokens !== undefined
+    && stage.expectedGoalTokens > goalTokensLeft) floor(2, "goal:stage-exceeds-budget");
+  else if (stage?.expectedGoalTokens !== undefined && !currentGoal) floor(1, "goal:unavailable-or-stale");
   return { state: states[level], reasons, canStartLargeStage: level === 0,
     estimatedStageTokens: stageTokens, requiredContextTokens: requiredTokens,
     reserveTokens, stageBudget: stage, context, shortTerm: rates[0].window, longTerm: rates[1].window,
+    ...(goal !== undefined || stage?.expectedGoalTokens !== undefined
+      ? { goal: currentGoal ? { ...currentGoal, tokensLeft: goalTokensLeft } : null } : {}),
     coverage: {
       context: context ? "estimated" : "unavailable", session: usage.sessionTokens ? "measured" : "unavailable",
       shortTerm: rates[0].window ? "measured" : "unavailable", longTerm: rates[1].window ? "measured" : "unavailable",

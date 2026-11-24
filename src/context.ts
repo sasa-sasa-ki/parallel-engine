@@ -94,9 +94,11 @@ export class ContextEngine {
     return { ref, revision, authority: "local-only", unchanged: revision === known };
   }
   async delta(ref: string, baseRevision: string, maxChars = 1200) {
+    return this.deltaText(ref, baseRevision, maxChars, await this.read(ref));
+  }
+  async deltaText(ref: string, baseRevision: string, maxChars: number, source: string) {
     checkBudget(maxChars);
     if (!/^[a-f0-9]{64}$/.test(baseRevision)) throw new Error("invalid base revision");
-    const source = await this.read(ref);
     const revision = digest(source);
     const authority = "local-only";
     if (revision === baseRevision) return { ref, revision, authority, unchanged: true };

@@ -8,6 +8,9 @@ node src/landing-cli.ts account '<認証済みCodex実行ファイルの絶対�
 node src/landing-cli.ts account-activity '<認証済みCodex実行ファイルの絶対パス>'
 node src/landing-cli.ts checkpoint '<同じ作業の識別子>' '<brief.json>'
 node src/landing-cli.ts resume '<同じ作業の識別子>'
+node src/landing-cli.ts goal '<認証済みCodexの絶対パス>' '<thread ID>'
+node src/landing-cli.ts stage '<現在のrollout.jsonl>' '<認証済みCodexの絶対パス>' '<thread ID>' '<stage.json>'
+node src/landing-cli.ts lifecycle '<lifecycle.json>'
 ```
 
 `status` はロールアウトの末尾1 MiBをPC内で照合する。コンテキストは直近のリクエストからの推定で、累計tokensとは独立。`account` はApp Serverの `account/rateLimits/read` を1回呼び、短期・長期の使用率とリセット時刻を読む。`account-snapshot <reply.json> <observedAt>` で、別の認証済みクライアントが取得した応答も入力できる。[App Serverの公式仕様](https://learn.chatgpt.com/docs/app-server)
@@ -21,6 +24,10 @@ node src/landing-cli.ts resume '<同じ作業の識別子>'
 ```
 
 既定は70%でCAUTION、85%でPREPARE、90%でLANDING。予定量または最近の増加速度による予測と、着地用の4,000 tokensを合計し、残りが足りない場合もLANDING。`status` の第3ファイル引数で閾値・予備量・観測寿命を上書きできる。状態がLANDINGに達したら新しい工程を止め、進行中の変更を安全な区切りまで進め、最小検証を記録する。
+
+`stage` は選んだロールアウトとthread IDの一致を確認し、`thread/goal/get` で目標の予算・利用量・状態を取得する。`expectedGoalTokens` を `stage.json` に加えると、進行中の目標の残予算を工程予測と比較する。予算不足はPREPARE、使い切りはLANDING。取得不能時は既存の文脈・利用枠で判定する。目標の記録と利用枠は独立した観測で、製品CLIの目標操作は読み取り専用。
+
+`lifecycle.json` は `plannedRequests` と、`options` 内の `continue`、`compact`、`new-session` を指定する。各方式に `averageInputTokens`、`growthPerRequest`、`transitionTokens` を入れる。観測済みなら `cacheHitRate`（0～1）と `transitionUncachedInput` を添える。継続の移行負担は0。移行側は準備、圧縮、保存、再開、再調査の実測範囲を合計する。[測定結果と制約](../benchmarks/optimization-025.md)
 
 `brief.json` の例。
 
@@ -44,7 +51,17 @@ node src/landing-cli.ts resume '<同じ作業の識別子>'
 
 ### Codex hookの導入
 
-このcheckoutの`.codex/hooks.json`は、会話入力前と対応ツールの終了後に状態の変化を短く通知する。リポジトリを信頼したうえでCLIの`/hooks`で定義を確認し、利用者が承認する。Windows・UnixともcheckoutのGitルートから起動する。フックは判定の通知専用。作業の制止、外部taskの照合、保存の内容確認は実行者が行う。[Codex hooksの公式仕様](https://learn.chatgpt.com/docs/hooks)
+このcheckoutの`.codex/hooks.json`は、会話入力前、対応ツールの終了後、圧縮の前後で状態の変化を短く通知する。リポジトリを信頼したうえでCLIの`/hooks`で定義を確認し、利用者が承認する。Windows・UnixともcheckoutのGitルートから新規セッションを起動する。合成の長文turnを作り、`/compact` の前後で対応通知、最新の文脈観測、checkpoint保存・再開を確認する。フックは判定の通知専用。作業の制止、外部taskの照合、保存の内容確認は実行者が行う。[Codex hooksの公式仕様](https://learn.chatgpt.com/docs/hooks)
+
+### 共有checkoutへの明示公開
+
+利用者が公開する1セッションを選び、実際のWorkspace Appが読む共有checkoutへ次を1回実行する。
+
+```powershell
+npm --prefix '<共有parallel-engine checkout>' run usage:publish -- '<選択したrollout.jsonl>'
+```
+
+公開項目は許可済みの集計値、観測・失効時刻、セッションIDの指紋とSafe Landing状態。観測ごとの鮮度を検査し、公開は最長5分で失効する。通常チャットでは「Codex残量確認」で失効時刻と対象の指紋を照合する。生ログ・会話原文・認証情報は公開ファイルに含まれない。
 
 ## 通常Chatで観測できた項目
 

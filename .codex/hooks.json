@@ -9,6 +9,22 @@
         "timeout": 3
       }]
     }],
+    "PreCompact": [{
+      "hooks": [{
+        "type": "command",
+        "command": "node \"$(git rev-parse --show-toplevel)/src/landing-hook.ts\"",
+        "commandWindows": "powershell.exe -NoProfile -Command \"node (Join-Path (git rev-parse --show-toplevel) 'src/landing-hook.ts')\"",
+        "timeout": 3
+      }]
+    }],
+    "PostCompact": [{
+      "hooks": [{
+        "type": "command",
+        "command": "node \"$(git rev-parse --show-toplevel)/src/landing-hook.ts\"",
+        "commandWindows": "powershell.exe -NoProfile -Command \"node (Join-Path (git rev-parse --show-toplevel) 'src/landing-hook.ts')\"",
+        "timeout": 3
+      }]
+    }],
     "PostToolUse": [{
       "matcher": ".*",
       "hooks": [{

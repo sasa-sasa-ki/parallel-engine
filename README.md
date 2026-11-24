@@ -84,3 +84,21 @@ node src/cli.ts resume examples/local-source.json
 ### Safe Landingとローカル文脈計測
 
 Codexの利用状況と工程予算を `node src/landing-cli.ts` で照合し、`.parallel-state/` に再開点を保存できます。Codexのリポジトリフック、通常Chatの観測範囲の推定、複数の承認済みsourceを使う手順は [運用手順](docs/safe-landing.md) にあります。[校正・15課題の結果](benchmarks/practice-results.md) には、推定値とCodex実測値の条件を記録しています。
+
+### Workflow RecipeとAdaptive Context（0.2.5）
+
+既存のWorkspace Appの `project.run` から `context:call` の固定操作として呼びます。scopeは `parallel-engine`。依存関係と条件分岐はPC内のDAGで処理し、根拠IDと未確認項目を含むreceiptを返します。
+
+| 操作引数 | 内容 |
+| --- | --- |
+| `["recipe","select-files","[{\"ref\":\"README.md\",\"query\":\"MCP\"}]"]` | 最大4件を局所取得。各項目の根拠IDを返す |
+| `["recipe","revision-delta","[{\"ref\":\"README.md\",\"knownRevision\":\"<保持済みSHA-256>\"}]"]` | 同じ場合はリビジョンのみ、変化した場合は差分、比較元の本文が消えている場合は局所取得 |
+| `["recipe","classify-log","[{\"ref\":\"ci-sample.log\"}]"]` | error・warningの出現数、重複を集約した診断抜粋、根拠 |
+| `["recipe","reconcile-checkout","<取得済み状態JSONの相対パス>"]` | 現行・PR・CIの写しとローカルGitのHEADを照合。元経路の鮮度は未確認として返す |
+| `["adaptive","{\"task\":\"review\",\"sources\":2}"]` | 必要範囲と根拠の有無から取得方式を提案。操作の実行は既存経路で個別に判断 |
+
+`reconcile-checkout` の写しには `schema: "parallel-engine.checkout-capture/v1"`、`observedAt`、照合する `currentHead`、`pullRequest: { state, head, mergeCommit }`、`ci: { sha, ok, dryRun }` を設定します。merge後はPRのmerge commitで比較します。情報がない項目は取得不能、判定には既存の正本・GitHub・workspace-ciの現行読取を使います。
+
+`adaptive` の作業分類は `dialogue`、`research`、`canonical`、`design`、`implementation`、`fix`、`review`、`handoff`。確認した内容に応じて `retainedRevision`、`needChanges`、`dependentReads`、`requiresOriginal`、`evidenceIncomplete`、`canonicalApplies`、`workspaceApplies` を指定します。許諾済みのローカル推論は `semanticDelegation`、`localInferenceApproved`、既存の推定量 `estimatedSourceTokens` が揃った場合の候補です。
+
+[実測の比較](benchmarks/optimization-025.md) · [通常チャットの比較課題](benchmarks/ordinary-chat.md)

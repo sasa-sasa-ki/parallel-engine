@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { answer, critical, extraTools, fixtureTool, historic, memory, projected, raw } from "./codex-fixture-mcp.ts";
+import { answer, compoundEvidence, compoundSources, critical, extraTools, fixtureTool, historic, memory, projected, raw } from "./codex-fixture-mcp.ts";
 import { estimateTokenProxy } from "../src/tokens.ts";
 import { analyzeCodexLogs } from "../src/codex-usage.ts";
 import { calibrationKinds, calibrationText } from "./calibration-fixtures.ts";
@@ -18,7 +18,9 @@ const codex = process.argv[2];
 const expanded = process.argv[3] === "--calibration-expanded";
 const calibrating = process.argv[3] === "--calibration" || expanded;
 const workflow = process.argv[3] === "--workflow";
-const rounds = calibrating || workflow ? 1 : Number(process.argv[3] ?? 2);
+const confirmRecipe = process.argv[3] === "--compound-confirm";
+const compound = process.argv[3] === "--compound" || confirmRecipe;
+const rounds = calibrating || workflow || compound ? 1 : Number(process.argv[3] ?? 2);
 if (!codex || !Number.isSafeInteger(rounds) || rounds < 1 || rounds > 5) {
   throw new Error("usage: node benchmarks/codex-usage.ts <absolute codex executable> [1..5 rounds]");
 }
@@ -72,7 +74,8 @@ function run(directory: string, mode: string, input: string, resume?: string) {
     } : null,
     toolCalls: tools.length,
     fixtureCalls: tools.filter(event => event.item.server === "fixture" && event.item.tool === "read_case"
-      && event.item.status === "completed" && !event.item.error).length,
+      && event.item.status === "completed" && !event.item.error && !event.item.result?.isError).length,
+    fixtureRefs: tools.map(event => event.item.arguments?.ref),
     toolError: tools.some(event => /requires approval/.test(event.item.error?.message ?? "")) ? "approval_required" : null,
     fixtureRead: tools.length === 1 && tools[0].item.server === "fixture" && tools[0].item.tool === "read_case"
       && tools[0].item.status === "completed" && !tools[0].item.error,
@@ -206,6 +209,40 @@ if (calibrating) {
   process.exit(0);
 }
 
+if (compound) {
+  const conditions = confirmRecipe ? ["compressed:batch", "compressed:recipe"]
+    : ["raw:separate", "compressed:separate", "raw:batch", "compressed:batch", "compressed:recipe"];
+  const expected = ["UNIT-41", "E_CONFIG", "owner approval", "keep worker running", ...compoundEvidence];
+  const question = "Report only six fields separated by ' | ': job ID, failure code, retry gate ('owner approval'), worker handling ('keep worker running'), guide evidence ID, and run evidence ID. Use only the synthetic fixture as evidence.";
+  console.log(JSON.stringify({ model, effort, version, conditions, rounds: 2, order: "forward/reverse", expectedFields: expected.length }));
+  for (const [round, order] of [conditions, conditions.toReversed()].entries()) {
+    for (const condition of order) {
+      const mode = condition.split(":")[1];
+      const directory = mkdtempSync(join(tmpdir(), "codex-compound-"));
+      try {
+        for (const [name, content] of Object.entries(compoundSources)) writeFileSync(join(directory, name + ".txt"), content);
+        const refs = mode === "separate" ? ["guide", "run"] : mode === "batch" ? ["bundle"] : ["recipe"];
+        const instruction = mode === "separate" ? "Use fixture.read_case twice, ref guide then ref run. Wait for the first result before sending the second call."
+          : "Use fixture.read_case once with ref " + refs[0] + ".";
+        const result = run(directory, "compound:" + condition, instruction + " " + question);
+        const turn = await readTurn(result.session);
+        const fields = result.reply?.split(" | ") ?? [];
+        const quality = expected.map((field, index) => fields[index] === field);
+        const passed = result.status === 0 && !!turn && result.toolCalls === refs.length && result.fixtureCalls === refs.length
+          && JSON.stringify(result.fixtureRefs) === JSON.stringify(refs) && quality.every(Boolean) && fields.length === expected.length;
+        console.log(JSON.stringify({ round: round + 1, condition, durationMs: result.durationMs, toolCalls: result.toolCalls,
+          fixtureRefs: result.fixtureRefs, quality, evidenceMissing: quality.slice(4).filter(ok => !ok).length,
+          error: result.error, passed, turn }));
+        if (!passed) process.exitCode = 2;
+        if (result.error || result.toolError || !turn) process.exit(2);
+        const since = turn.usage;
+        if (since.total_tokens > 180_000) process.exit(2);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
+  }
+} else
 if (workflow) {
   const order = [
     { mode: "separate", history: "fresh" }, { mode: "batch", history: "fresh" },
@@ -247,8 +284,7 @@ if (workflow) {
     }
   }
   process.exit(0);
-}
-
+} else {
 console.log(JSON.stringify({ model, effort, version, rounds, conditions, cache: "new isolated sessions; server cache observed, not controlled; balanced forward/reverse order",
   fixture: { answer, base: measure(critical), definitions: measure(JSON.stringify([fixtureTool, ...extraTools])),
     minimalDefinition: measure(JSON.stringify([fixtureTool])), raw: measure(raw), compressed: measure(projected),
@@ -283,4 +319,5 @@ for (let round = 0; round < rounds; round++) {
       rmSync(directory, { recursive: true, force: true });
     }
   }
+}
 }
