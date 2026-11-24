@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Receipt, StepOutput } from "./types.ts";
 import { validateSnapshot, type CodexSnapshot } from "./token-profiler.ts";
+import { observationForChat, publishedObservation } from "./published-observation.ts";
 
 const SAFE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 export class LocalStore {
@@ -40,6 +41,18 @@ export class LocalStore {
   }
   async landingCheckpoint(session: string, checkpoint: unknown): Promise<void> {
     await this.save("landing-" + session, checkpoint);
+  }
+  async publishObservation(value: unknown): Promise<void> {
+    const safe = publishedObservation(value);
+    if (!safe) throw new Error("invalid published observation");
+    await this.save("published-codex-observation", safe);
+  }
+  async codexObservation() {
+    try { return observationForChat(await this.get("published-codex-observation")); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT" || error instanceof SyntaxError) return null;
+      throw new Error("published Codex observation unavailable");
+    }
   }
   async get(id:string):Promise<unknown>{
     const raw=await readFile(this.path(id),"utf8");

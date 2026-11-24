@@ -116,6 +116,17 @@ test("ordinary chat shares cover visible samples only", () => {
   assert.equal(Object.values(report.observedSharesPct).reduce((a, b) => a + b, 0), 100);
 });
 
+test("ordinary chat counts a visible observation once and retains genuinely repeated calls", () => {
+  const result = { id: "tool-1", category: "mcpResults", text: "Readable fixture", complete: true };
+  const unique = profileChat({ observations: [result] });
+  const repeated = profileChat({ observations: [result, { ...result, id: "tool-2", complete: false }, result] });
+  assert.equal(repeated.observedEstimate, 2 * unique.observedEstimate!);
+  assert.equal(repeated.duplicateObservations, 1);
+  assert.equal(repeated.categories.mcpResults.coverage, "partial");
+  assert.equal(repeated.estimate.ordinaryChatErrorPct, null);
+  assert.throws(() => profileChat({ observations: [result, { ...result, category: "canonical" }] }), /conflicting/);
+});
+
 test("stable packet prefix survives a dynamic revision and a duplicate", () => {
   const fixed = { ref: "guide", revision: "r1", evidenceRef: "a1", text: "guide", stable: true };
   const changing = { ref: "task", revision: "r1", evidenceRef: "b1", text: "first", stable: false };

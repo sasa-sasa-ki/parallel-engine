@@ -5,11 +5,14 @@
 ```powershell
 node src/landing-cli.ts status '<現在のrollout.jsonl>' '<stage.json>'
 node src/landing-cli.ts account '<認証済みCodex実行ファイルの絶対パス>'
+node src/landing-cli.ts account-activity '<認証済みCodex実行ファイルの絶対パス>'
 node src/landing-cli.ts checkpoint '<同じ作業の識別子>' '<brief.json>'
 node src/landing-cli.ts resume '<同じ作業の識別子>'
 ```
 
 `status` はロールアウトの末尾1 MiBをPC内で照合する。コンテキストは直近のリクエストからの推定で、累計tokensとは独立。`account` はApp Serverの `account/rateLimits/read` を1回呼び、短期・長期の使用率とリセット時刻を読む。`account-snapshot <reply.json> <observedAt>` で、別の認証済みクライアントが取得した応答も入力できる。[App Serverの公式仕様](https://learn.chatgpt.com/docs/app-server)
+
+`account-snapshot` は `account/rateLimits/updated` と `thread/tokenUsage/updated` の通知の検証にも使える。`account-activity` は `account/usage/read` を1回呼び、日別バケットと累計・ピーク・最長ターン・連続日数をローカルで返す。日付の欠落は補完しない。通常チャットを含む範囲は未確認。活動統計と利用枠は独立しており、相互の換算には使わない。
 
 利用枠は報告された期間で分類する。欠損、古い観測、リセットを過ぎた情報は判定から外す。割合をtokensに換算しない。圧縮やモデル切替後は新しい観測を待つ。直近のコンテキスト増加速度と累計トークンの増分は別に観測する。`stage.json` に予定の追加コンテキスト、呼出回数、1回の入力負担、工程時間を指定すると予測に使う。
 
@@ -46,6 +49,8 @@ node src/landing-cli.ts resume '<同じ作業の識別子>'
 ## 通常Chatで観測できた項目
 
 `node src/profiler-cli.ts chat <samples.json>` はPC内で入力されたテキストだけを集計する。例えば `{"samples":{"userInput":{"text":"対象の入力","complete":true},"mcpResults":{"text":"返却の一部"}},"observedModelRequests":1}`。取得範囲が完全なテキストでもトークン値はestimated。部分テキストはpartial。内部推論、キャッシュ、全体量はunavailable。分類の割合は観測サンプルの合計に対する比率。実際の通常Chatの使用量は提供されていない。Pluginは明示指示で末尾表示を有効化し、取得済み数値のみを使用する。
+
+複数ターンや複数のMCP呼び出しを集計する場合は `{"observations":[{"id":"t1-tool1-result","category":"mcpResults","text":"返却された本文","complete":true}]}` の形式を使う。同じ観測のコピーには同じIDと分類を付け、実際に別の呼び出しで再取得した結果には別IDを付ける。入力と履歴、MCP結果と正本・Web・CI等の本文は重ねて渡さない。範囲が部分的な分類はpartialを維持する。方法は `language-aware-uncalibrated-v1`。通常チャットの誤差と校正版は取得不能。
 
 ## Context Engineのローカル一括取得
 

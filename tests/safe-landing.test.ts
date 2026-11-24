@@ -8,11 +8,14 @@ import { resumeCheckpoint, saveCheckpoint } from "../src/landing-checkpoint.ts";
 import { observeRolloutLines, rolloutSource } from "../src/rollout-observation.ts";
 import { assessLanding, readLanding } from "../src/safe-landing.ts";
 import { LocalStore } from "../src/store.ts";
-import { emptyUsage, observeAppServer } from "../src/usage-observation.ts";
+import { emptyUsage, observeAccountActivity, observeAppServer } from "../src/usage-observation.ts";
+import { observationForChat } from "../src/published-observation.ts";
 
 const start = Date.parse("2026-11-24T08:00:00.000Z");
 const date = (minutes: number) => new Date(start + minutes * 60_000).toISOString();
 const counters = (n: number) => ({ input_tokens: n, cached_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, total_tokens: n });
+const quota = { primary: { usedPercent: 8, windowDurationMins: 300 },
+  secondary: { usedPercent: 42, windowDurationMins: 10080 } };
 const tokenEvent = (minutes: number, used: number, cumulative: number, rate_limits?: unknown) => JSON.stringify({
   timestamp: date(minutes), type: "event_msg", payload: { type: "token_count", rate_limits,
     info: { model_context_window: 100_000, last_token_usage: counters(used), total_token_usage: counters(cumulative) } },
@@ -20,10 +23,10 @@ const tokenEvent = (minutes: number, used: number, cumulative: number, rate_limi
 
 test("thresholds, context reserve, and recent growth guard large work", () => {
   for (const [used, state] of [[69_999, "NORMAL"], [70_000, "CAUTION"], [85_000, "PREPARE"], [90_000, "LANDING"]] as const) {
-    const usage = observeRolloutLines([tokenEvent(0, used, 500_000)]);
+    const usage = observeRolloutLines([tokenEvent(0, used, 500_000, quota)]);
     const result = assessLanding(usage, null, undefined, start);
     assert.equal(result.state, state);
-    assert.equal(result.canStartLargeStage, used < 85_000);
+    assert.equal(result.canStartLargeStage, used < 70_000);
     assert.equal(result.context?.usedTokens, used);
     assert.equal(usage.sessionTokens?.value, 500_000);
   }
@@ -35,6 +38,50 @@ test("thresholds, context reserve, and recent growth guard large work", () => {
   assert.equal(result.requiredContextTokens, 44_000);
   assert.equal(usage.recentRequestTokens?.value, 70_000);
   assert.throws(() => assessLanding(usage, { ...stage, toolCalls: -1 }), /invalid stage budget/);
+});
+
+test("account activity only exposes documented counters and preserves missing days", () => {
+  const row = { result: { summary: { lifetimeTokens: 15, peakDailyTokens: -1, email: "sensitive" },
+    dailyUsageBuckets: [{ startDate: "2026-11-21", tokens: 0 }, { startDate: "2026-11-23", tokens: 15, accountId: "sensitive" }] } };
+  const usage = observeAccountActivity(row, date(0));
+  assert.equal(usage?.ordinaryChatCoverage, "unknown");
+  assert.equal(usage?.summary.peakDailyTokens, null);
+  assert.deepEqual(usage?.dailyUsageBuckets, [{ startDate: "2026-11-21", tokens: 0 }, { startDate: "2026-11-23", tokens: 15 }]);
+  assert.ok(!JSON.stringify(usage).includes("sensitive"));
+  assert.equal(observeAccountActivity({ result: { dailyUsageBuckets: [{ startDate: "2026-02-30", tokens: 1 }] } }, date(0))?.dailyUsageBuckets, null);
+});
+
+test("App Server notifications keep thread usage and Codex pool observations distinct", () => {
+  const limits = observeAppServer({ method: "account/rateLimits/updated", params: { rateLimits: quota } }, date(0));
+  const thread = observeAppServer({ method: "thread/tokenUsage/updated", params: {
+    threadId: "sensitive", turnId: "sensitive", tokenUsage: { modelContextWindow: 100_000, last: { totalTokens: 20_000 }, total: { totalTokens: 83_000 } },
+  } }, date(0));
+  assert.equal(limits.longTerm?.remainingPct, 58);
+  assert.equal(limits.context, null);
+  assert.equal(thread.context?.usedPct, 20);
+  assert.equal(thread.sessionTokens?.value, 83_000);
+  assert.equal(thread.shortTerm, null);
+  assert.ok(!JSON.stringify(thread).includes("sensitive"));
+});
+
+test("published observations fail closed when quotas age and exclude extra fields", () => {
+  const usage = observeRolloutLines([tokenEvent(0, 20_000, 500_000, quota)]);
+  const published = { schema: "parallel-engine.published-observation/v1", recordedAt: date(0),
+    usage: { ...usage, accountId: "sensitive" }, session: { observedAt: date(0), cumulative: counters(500_000),
+      observed: counters(20_000), requests: 1, id: "sensitive" } };
+  const fresh = observationForChat(published, start);
+  assert.equal(fresh?.safeLanding, "NORMAL");
+  assert.equal(fresh?.session?.observed.total_tokens, 20_000);
+  assert.ok(!JSON.stringify(fresh).includes("sensitive"));
+  const stale = observationForChat(published, start + 6 * 60_000);
+  assert.equal(stale?.safeLanding, "CAUTION");
+  assert.equal(stale?.canStartLargeStage, false);
+  assert.equal(stale?.shortTerm, null);
+  assert.equal(stale?.lastObservedAt.shortTerm, date(0));
+  const checkpointed = observationForChat({ ...published, checkpointedAt: date(0) }, start);
+  assert.equal(checkpointed?.safeLanding, "CHECKPOINTED");
+  assert.equal(checkpointed?.canStartLargeStage, false);
+  assert.equal(observationForChat({ ...published, checkpointedAt: date(1) }, start)?.safeLanding, "NORMAL");
 });
 
 test("rate limits use their own windows and stale observations never fabricate headroom", () => {
