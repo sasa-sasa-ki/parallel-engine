@@ -5,8 +5,9 @@ import { limit } from "./compress.ts";
 import { ParallelEngine, packetFingerprint } from "./engine.ts";
 import { LocalStore } from "./store.ts";
 import { OllamaProvider } from "./providers.ts";
+import { configuredBridge } from "./bridge-provider.ts";
 import { decideDelegation } from "./cost.ts";
-import type { Role, WorkPacket } from "./types.ts";
+import type { Receipt, Role, WorkPacket } from "./types.ts";
 
 const store=new LocalStore();
 const [operation,arg,offsetArg,lengthArg]=process.argv.slice(2);
@@ -27,15 +28,18 @@ async function main():Promise<void>{
     if(operation==="resume" && (!prior||prior.status!=="running-unconfirmed"||prior.fingerprint!==packetFingerprint(packet)))
       throw new Error("no matching unconfirmed checkpoint; resume denied");
     const recovered=operation==="resume"?(prior!.completed||[]).filter((x):x is import("./types.ts").StepOutput=>!!x&&typeof x==="object"&&"ok" in x&&x.ok===true):[];
+    const bridge=configuredBridge();
     const engine=new ParallelEngine({
-      provider:Object.values(models).some(Boolean)?new OllamaProvider(models):undefined,
+      inferenceSlots:bridge?1:2,
+      profileTokens:offsetArg==="--profile-tokens",
+      provider:bridge??(Object.values(models).some(Boolean)?new OllamaProvider(models):undefined),
       resolveInput:process.env.PARALLEL_SOURCE_ROOT?createLocalSourceResolver(process.env.PARALLEL_SOURCE_ROOT):undefined,
       onCheckpoint:(steps,fingerprint)=>store.checkpoint(packet.id,steps,fingerprint),
       onEvidence:(id,text)=>store.evidence(id,text)
     });
     const result=await engine.run(packet,recovered);
     await store.receipt(result);
-    console.log(JSON.stringify({id:result.packetId,status:result.status,summary:result.summary,completed:result.completed,failed:result.failed,evidenceIds:result.evidenceIds,estimatedReturnedTokens:result.estimatedReturnedTokens,tokenEstimateMethod:result.tokenEstimateMethod,resumed:result.resumed,inputMetricsPartial:result.inputMetricsPartial,durationMs:result.durationMs}));
+    console.log(JSON.stringify({id:result.packetId,status:result.status,summary:result.summary,completed:result.completed,failed:result.failed,evidenceIds:result.evidenceIds,estimatedReturnedTokens:result.estimatedReturnedTokens,tokenEstimateMethod:result.tokenEstimateMethod,resumed:result.resumed,inputMetricsPartial:result.inputMetricsPartial,durationMs:result.durationMs,tokenProfile:result.tokenProfile}));
     if(result.status==="failed")process.exitCode=2;
   } else if(operation==="estimate"){
     if(!arg)throw new Error("estimate requires JSON file");
@@ -47,10 +51,10 @@ async function main():Promise<void>{
   } else if(operation==="status"){
     if(!arg) throw new Error("status requires packet id");
     const state=await store.get("task-"+arg);
-    const full=state as {status:string;updatedAt?:string;completed?:Array<{id:string;ok:boolean;error?:string}>;receipt?:{status:string;summary:string;completed:string[];failed:string[];evidenceIds:string[];estimatedReturnedTokens:number;tokenEstimateMethod?:string}};
+    const full=state as {status:string;updatedAt?:string;completed?:Array<{id:string;ok:boolean;error?:string}>;receipt?:Receipt};
     const receipt=full.receipt;
     console.log(JSON.stringify(receipt?{
-      id:arg,status:receipt.status,summary:limit(receipt.summary,650),completed:receipt.completed,failed:receipt.failed,evidenceIds:receipt.evidenceIds,estimatedReturnedTokens:receipt.estimatedReturnedTokens,tokenEstimateMethod:receipt.tokenEstimateMethod,inputMetricsPartial:receipt.inputMetricsPartial,resumed:receipt.resumed
+      id:arg,status:receipt.status,summary:limit(receipt.summary,650),completed:receipt.completed,failed:receipt.failed,evidenceIds:receipt.evidenceIds,estimatedReturnedTokens:receipt.estimatedReturnedTokens,tokenEstimateMethod:receipt.tokenEstimateMethod,inputMetricsPartial:receipt.inputMetricsPartial,resumed:receipt.resumed,tokenProfile:receipt.tokenProfile
     }:{id:arg,status:full.status,completed:(full.completed||[]).map(x=>({id:x.id,ok:x.ok,error:x.error})),updatedAt:full.updatedAt}));
   } else if(operation==="evidence"){
     if(!arg) throw new Error("evidence requires evidence id");

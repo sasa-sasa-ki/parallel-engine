@@ -1,0 +1,124 @@
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { answer, critical, extraTools, fixtureTool, historic, memory, projected, raw } from "./codex-fixture-mcp.ts";
+import { estimateTokenProxy } from "../src/tokens.ts";
+import { analyzeCodexLogs } from "../src/codex-usage.ts";
+
+const model = "gpt-6.2-sol";
+const effort = "high";
+const codex = process.argv[2];
+const rounds = Number(process.argv[3] ?? 2);
+if (!codex || !Number.isSafeInteger(rounds) || rounds < 1 || rounds > 5) {
+  throw new Error("usage: node benchmarks/codex-usage.ts <absolute codex executable> [1..5 rounds]");
+}
+const executable = resolve(codex);
+const env = { ...process.env };
+for (const key of Object.keys(env)) {
+  if (/^(OPENAI_API_KEY|CODEX_API_KEY|OPENAI_BASE_URL|CODEX_BASE_URL)$/i.test(key)) delete env[key];
+}
+const login = spawnSync(executable, ["login", "status"], { env, encoding: "utf8", timeout: 10000 });
+if (login.status !== 0 || !/Logged in using ChatGPT\b/.test(login.stdout + login.stderr)) {
+  throw new Error("ChatGPT login is required");
+}
+const version = spawnSync(executable, ["--version"], { env, encoding: "utf8", timeout: 10000 }).stdout?.trim();
+const sessions = join(process.env.CODEX_HOME || join(homedir(), ".codex"), "sessions");
+const fixture = fileURLToPath(new URL("codex-fixture-mcp.ts", import.meta.url));
+const prompt = "Call the fixture MCP read_case tool exactly once. State the current case, error and status in the form CASE | ERROR FILE:LINE | STATUS. No tools except read_case. Answer only that single line.";
+const footer = " On a second line output exactly: トークン使用量・内訳・コンテキスト・圧縮率は取得不能";
+const ack = "Reply only ACK. No tools. The material below is unrelated to any later question.";
+const conditions = ["base", "definitions", "raw", "compressed", "memory", "footer", "history-short", "history-long"];
+const measure = (text: string) => ({
+  bytes: Buffer.byteLength(text),
+  proxy: estimateTokenProxy(text).tokens,
+  sha256: createHash("sha256").update(text).digest("hex"),
+});
+
+function run(directory: string, mode: string, input: string, resume?: string) {
+  const args = [
+    "exec", "--ignore-user-config", "--skip-git-repo-check", "-s", "read-only", "-C", directory,
+    "-m", model, "-c", `model_reasoning_effort="${effort}"`, "-c", 'model_provider="openai"',
+    "-c", 'approval_policy="never"', "-c", `mcp_servers.fixture.command=${JSON.stringify(process.execPath)}`,
+    "-c", `mcp_servers.fixture.args=${JSON.stringify([fixture, mode])}`,
+    "-c", 'mcp_servers.fixture.tools.read_case.approval_mode="approve"', "--json",
+    ...(resume ? ["resume", resume] : []), "-",
+  ];
+  const start = Date.now();
+  const child = spawnSync(executable, args, { env, cwd: directory, input, timeout: 75000, encoding: "utf8", maxBuffer: 4000000 });
+  const events = (child.stdout ?? "").split(/\r?\n/).filter(Boolean).flatMap(line => {
+    try { return [JSON.parse(line)]; } catch { return []; }
+  });
+  const usage = events.findLast(event => event.type === "turn.completed")?.usage;
+  const tools = events.filter(event => event.type === "item.completed" && event.item.type === "mcp_tool_call");
+  return {
+    status: child.status,
+    error: usage ? null : /model_not_found/.test(child.stdout ?? "") ? "model_not_found"
+      : /rate.limit|usage.limit/i.test(child.stdout ?? "") ? "usage_or_rate_limit" : child.error?.code ?? "turn_incomplete",
+    durationMs: Date.now() - start,
+    session: events.find(event => event.type === "thread.started")?.thread_id,
+    input: measure(input), usage: usage ? {
+      ...usage, total_tokens: usage.input_tokens + usage.output_tokens,
+      uncached_input_tokens: usage.input_tokens - usage.cached_input_tokens,
+    } : null,
+    toolCalls: tools.length,
+    toolError: tools.some(event => /requires approval/.test(event.item.error?.message ?? "")) ? "approval_required" : null,
+    fixtureRead: tools.length === 1 && tools[0].item.server === "fixture" && tools[0].item.tool === "read_case"
+      && tools[0].item.status === "completed" && !tools[0].item.error,
+    reply: events.findLast(event => event.type === "item.completed" && event.item.type === "agent_message")?.item.text?.trim(),
+  };
+}
+
+async function readTurn(session: string | undefined) {
+  if (!session || !/^[0-9a-f-]{36}$/.test(session)) return null;
+  const files = readdirSync(sessions, {recursive:true, encoding:"utf8"})
+    .filter(file => file.endsWith(`-${session}.jsonl`)).map(file => join(sessions,file));
+  const report = await analyzeCodexLogs(files);
+  if (report.sessions.length !== 1) return null;
+  const log = report.sessions[0];
+  if (log.inconsistent || log.unanchored || log.corruptLines) return null;
+  const turn = log.turns.at(-1);
+  if (!turn?.completed || !turn.lastRequest || turn.model !== model || turn.effort !== effort) return null;
+  return {
+    requests:turn.requests, usage:turn.observed, lastRequest:turn.lastRequest.delta,
+    uncachedInput:turn.observed.input_tokens-turn.observed.cached_input_tokens,
+  };
+}
+
+console.log(JSON.stringify({ model, effort, version, rounds, conditions, cache: "new isolated sessions; server cache observed, not controlled; balanced forward/reverse order",
+  fixture: { answer, base: measure(critical), definitions: measure(JSON.stringify([fixtureTool, ...extraTools])),
+    minimalDefinition: measure(JSON.stringify([fixtureTool])), raw: measure(raw), compressed: measure(projected),
+    history: measure(historic), memory: measure(memory) } }));
+for (let round = 0; round < rounds; round++) {
+  const order = round % 2 ? [...conditions].reverse() : conditions;
+  for (const condition of order) {
+    const directory = mkdtempSync(join(tmpdir(), "codex-token-bench-"));
+    try {
+      if (condition === "memory") writeFileSync(join(directory, "AGENTS.md"), memory);
+      const history = condition.startsWith("history-");
+      const setup = history ? run(directory, "base", ack + (condition.endsWith("long") ? "\n" + historic : "")) : null;
+      const setupTurn = setup ? await readTurn(setup.session) : null;
+      if (setup && (setup.status !== 0 || !setupTurn || setup.reply !== "ACK" || setup.toolCalls !== 0)) {
+        const { reply, session, ...safeSetup } = setup;
+        console.log(JSON.stringify({ round: round + 1, condition, setup: safeSetup, passed: false }));
+        process.exitCode = 2;
+        continue;
+      }
+      const runMode = ["raw", "compressed", "definitions"].includes(condition) ? condition : "base";
+      const result = run(directory, runMode, prompt + (condition === "footer" ? footer : ""), setup?.session);
+      const { reply, session, usage:terminalUsage, ...safeResult } = result;
+      const turn = await readTurn(session);
+      const lines = reply?.split(/\r?\n/) ?? [];
+      const passed = result.status === 0 && !!turn && result.fixtureRead && lines[0] === answer
+        && (condition === "footer" ? lines.length === 2 && lines[1] === footer.split("exactly: ")[1] : lines.length === 1);
+      console.log(JSON.stringify({ round: round + 1, condition, ...safeResult, turn,
+        setup: setup && {durationMs:setup.durationMs,input:setup.input,turn:setupTurn}, passed }));
+      if (!passed) process.exitCode = 2;
+      if (result.error === "model_not_found" || result.toolError === "approval_required") process.exit(2);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+}
