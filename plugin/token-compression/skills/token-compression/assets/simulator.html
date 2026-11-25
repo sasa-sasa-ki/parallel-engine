@@ -41,7 +41,7 @@
         <label>消費速度（tokens / 分）<input id="speed" type="number" min="0" max="1000000000" value="3000" required></label>
         <label>工程予算（tokens）<input id="stage" type="number" min="0" max="1000000000" value="9500" required></label>
         <label>工程時間（分）<input id="minutes" type="number" min="0" max="60" value="3" required></label>
-        <label>着地の規模<select id="reserve"><option value="checkpoint">短い保存（4K〜）</option><option value="reconcile">照合を伴う着地（12K〜）</option><option value="release">統合・配布を伴う着地（16K）</option></select></label>
+        <label>着地の規模<select id="reserve"><option value="emergency">Emergency（4K）</option><option value="light" selected>Light（12K）</option><option value="standard">Standard（16K）</option><option value="full">Full（40K）</option></select></label>
         <label>残量観測<select id="scenario"><option value="normal">正常</option><option value="missing">取得不能</option><option value="expired">失効</option><option value="drop">急減</option></select></label>
       </div>
     </fieldset>
@@ -90,7 +90,7 @@ function assessment(data) {
     if (data.scenario === "drop") usage.rateTrends = { shortTerm: { increasePct: 15, intervalMs: 60_000, observedAt } };
   }
   return assessLanding(usage, { additionalContextTokens: data.stage, toolCalls: 0, contextTokensPerTool: 0, durationMinutes: data.minutes,
-    landingScope: data.reserve }, defaultLandingPolicy, now);
+    landingMode: data.reserve }, defaultLandingPolicy, now);
 }
 function render() {
   const data = values();
@@ -103,7 +103,7 @@ function render() {
   element("remaining").textContent = result?.context ? `残量 ${format(data.left)} / ${format(data.total)} tokens` : "残量 取得不能";
   if (result?.context) element("usage-meter").value = result.context.usedPct;
   else element("usage-meter").removeAttribute("value");
-  element("reserve-result").textContent = result ? "適用した着地予備量 " + format(result.reserveTokens) + " tokens" : "";
+  element("reserve-result").textContent = result ? result.landingMode + " の着地予備量 " + format(result.reserveTokens) + " tokens" : "";
   element("reason").textContent = result?.reasons.map(item => {
     const [source, reason] = item.split(":");
     return `${labels[source] ?? source} — ${messages[reason] ?? reason}`;
@@ -150,9 +150,9 @@ element("resume").onclick = () => {
   const data = checkpoint.values;
   // Older saved simulations stored a numeric override. Resume at the next supported tier.
   const reserve = typeof data.reserve === "number"
-    ? data.reserve <= landingReserves.checkpoint ? "checkpoint"
-      : data.reserve <= landingReserves.reconcile ? "reconcile" : "release"
-    : data.reserve;
+    ? data.reserve <= landingReserves.emergency ? "emergency"
+      : data.reserve <= landingReserves.light ? "light" : "standard"
+    : ({ checkpoint: "emergency", reconcile: "light", release: "standard" })[data.reserve] ?? data.reserve;
   restore({ ...data, reserve });
   checkpointed = false;
   notice = `再開しました。保存時の判定 ${checkpoint.state}。`;

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { resumeCheckpoint, saveCheckpoint } from "../src/landing-checkpoint.ts";
 import { observeRolloutLines, rolloutSource } from "../src/rollout-observation.ts";
-import { assessLanding, readLanding } from "../src/safe-landing.ts";
+import { assessLanding, calibrateLandingReserves, readLanding } from "../src/safe-landing.ts";
 import { LocalStore } from "../src/store.ts";
 import { emptyUsage, observeAccountActivity, observeAppServer } from "../src/usage-observation.ts";
 import { observationForChat } from "../src/published-observation.ts";
@@ -23,7 +23,7 @@ const tokenEvent = (minutes: number, used: number, cumulative: number, rate_limi
 });
 
 test("thresholds, context reserve, and recent growth guard large work", () => {
-  for (const [used, state] of [[69_999, "NORMAL"], [70_000, "CAUTION"], [85_000, "PREPARE"], [90_000, "LANDING"]] as const) {
+  for (const [used, state] of [[69_999, "NORMAL"], [70_000, "CAUTION"], [85_000, "LANDING"], [90_000, "LANDING"]] as const) {
     const usage = observeRolloutLines([tokenEvent(0, used, 500_000, quota)]);
     const result = assessLanding(usage, null, undefined, start);
     assert.equal(result.state, state);
@@ -46,14 +46,33 @@ test("landing reserve reflects scope, forecast, and missing observations", () =>
   const stage = { additionalContextTokens: 0, toolCalls: 0, contextTokensPerTool: 0, durationMinutes: 0 };
   const assess = (plan: typeof stage & { landingScope?: "reconcile" | "release" } = stage) =>
     assessLanding(usage, plan, undefined, start);
-  assert.equal(assess().reserveTokens, 4_000);
-  assert.equal(assess({ ...stage, additionalContextTokens: 4_000 }).reserveTokens, 12_000);
+  assert.equal(assess().reserveTokens, 12_000);
+  assert.equal(assess({ ...stage, additionalContextTokens: 4_000 }).reserveTokens, 16_000);
   assert.equal(assess({ ...stage, landingScope: "reconcile" }).reserveTokens, 12_000);
   assert.equal(assess({ ...stage, landingScope: "release" }).reserveTokens, 16_000);
   assert.equal(assess({ ...stage, landingScope: "release", additionalContextTokens: 14_001 }).state, "LANDING");
   assert.equal(assessLanding(usage, stage, {
     cautionPct: 70, preparePct: 85, landingPct: 90, reserveTokens: 5_000, maxContextAgeMs: 60_000, maxRateAgeMs: 60_000,
   }, start).reserveTokens, 5_000);
+});
+
+test("four landing modes reserve separately from quota and emergency only saves", () => {
+  const usage = observeRolloutLines([tokenEvent(0, 20_000, 100_000, quota)]);
+  const stage = { additionalContextTokens: 0, toolCalls: 0, contextTokensPerTool: 0, durationMinutes: 0 };
+  for (const [landingMode, tokens] of [["emergency", 4_000], ["light", 12_000], ["standard", 16_000], ["full", 40_000]] as const) {
+    const result = assessLanding(usage, { ...stage, landingMode }, undefined, start);
+    assert.equal(result.reserveTokens, tokens);
+    assert.equal(result.checkpointOnly, landingMode === "emergency");
+    assert.equal(result.canStartNewStage, landingMode !== "emergency");
+    assert.equal(result.shortTerm?.remainingPct, 92);
+  }
+  const tight = observeRolloutLines([tokenEvent(0, 80_000, 100_000, quota)]);
+  const full = assessLanding(tight, { ...stage, landingMode: "full" }, undefined, start);
+  assert.equal(full.requiredContextTokens, 40_000);
+  assert.equal(full.reserveTokens, 4_000);
+  assert.equal(full.checkpointOnly, true);
+  assert.deepEqual(calibrateLandingReserves([{ mode: "standard", peakContextIncrease: 28_263 }]),
+    { emergency: 4_000, light: 12_000, standard: 36_000, full: 40_000 });
 });
 
 test("account activity only exposes documented counters and preserves missing days", () => {
