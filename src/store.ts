@@ -42,16 +42,32 @@ export class LocalStore {
   async landingCheckpoint(session: string, checkpoint: unknown): Promise<void> {
     await this.save("landing-" + session, checkpoint);
   }
+  async landingStage(session: string, stage: unknown): Promise<void> {
+    await this.save("landing-stage-" + session, stage);
+  }
   async publishObservation(value: unknown): Promise<void> {
     const safe = publishedObservation(value);
     if (!safe) throw new Error("invalid published observation");
     await this.save("published-codex-observation", safe);
   }
   async codexObservation() {
-    try { return observationForChat(await this.get("published-codex-observation")); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT" || error instanceof SyntaxError) return null;
-      throw new Error("published Codex observation unavailable");
+    const failed = { status: "observation-failed", reason: "公開観測を読み取れません。",
+      nextSafeAction: "選択したセッションの最新観測を共有checkoutへ明示公開してください。" };
+    try {
+      const observation = observationForChat(await this.get("published-codex-observation"));
+      if (!observation) return { ...failed, observation: null };
+      if (!observation.expiresAt || observation.expired) {
+        return { status: "expired", reason: "公開期限を過ぎたか、検証できる期限がありません。",
+          nextSafeAction: "選択したセッションを共有checkoutへ再公開してください。", observation: null };
+      }
+      if (!observation.shortTerm && !observation.longTerm) return { ...failed, reason: "公開内に有効な利用枠観測がありません。", observation };
+      return { status: "available", observation };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return { status: "unpublished", reason: "共有checkoutに明示公開された観測がありません。",
+          nextSafeAction: "表示するセッションを選び、共有checkoutで npm run usage:publish を実行してください。", observation: null };
+      }
+      return { ...failed, observation: null };
     }
   }
   async get(id:string):Promise<unknown>{

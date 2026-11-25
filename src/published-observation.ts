@@ -1,6 +1,6 @@
 import { readUsage } from "./codex-usage.ts";
 import { assessLanding } from "./safe-landing.ts";
-import { contextUsage, counter, emptyUsage, observationTime, record, type RateWindow } from "./usage-observation.ts";
+import { contextUsage, counter, emptyUsage, observationTime, record, type RateTrend, type RateWindow } from "./usage-observation.ts";
 
 function rate(value: unknown, short: boolean): RateWindow | null {
   const row = record(value);
@@ -18,6 +18,20 @@ function trend(value: unknown) {
   const tokens = counter(row.value);
   const intervalMs = counter(row.intervalMs);
   return observedAt && tokens !== null && intervalMs ? { observedAt, value: tokens, intervalMs } : null;
+}
+
+function rateTrends(value: unknown, shortTerm: RateWindow | null, longTerm: RateWindow | null) {
+  const trends: NonNullable<ReturnType<typeof emptyUsage>["rateTrends"]> = {};
+  for (const [key, window] of [["shortTerm", shortTerm], ["longTerm", longTerm]] as const) {
+    const row = record(record(value)[key]);
+    const observedAt = observationTime(row.observedAt), intervalMs = counter(row.intervalMs);
+    if (window && observedAt && observedAt <= window.observedAt && intervalMs && intervalMs <= 300_000
+      && typeof row.increasePct === "number" && row.increasePct > 0 && row.increasePct <= window.usedPct && row.increasePct <= 100) {
+      const trend: RateTrend = { observedAt, intervalMs, increasePct: row.increasePct };
+      trends[key] = trend;
+    }
+  }
+  return trends;
 }
 
 function benchmark(value: unknown) {
@@ -55,10 +69,11 @@ export function publishedObservation(value: unknown) {
   const checkpointAt = observationTime(row.checkpointedAt);
   const checkpointedAt = checkpointAt && sessionAt && sessionAt <= checkpointAt && checkpointAt <= recordedAt
     ? checkpointAt : null;
+  const shortTerm = rate(input.shortTerm, true), longTerm = rate(input.longTerm, false);
   const usage = {
     ...emptyUsage("codex-rollout"),
-    shortTerm: rate(input.shortTerm, true),
-    longTerm: rate(input.longTerm, false),
+    shortTerm, longTerm,
+    rateTrends: rateTrends(input.rateTrends, shortTerm, longTerm),
     context: contextAt ? contextUsage(context.limitTokens, context.usedTokens, contextAt) : null,
     recentRequestTokens: trend(input.recentRequestTokens),
     limitReportedAt: observationTime(input.limitReportedAt),

@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { resumeCheckpoint, saveCheckpoint } from "../src/landing-checkpoint.ts";
 import { observeRolloutLines, rolloutSource } from "../src/rollout-observation.ts";
@@ -35,9 +36,24 @@ test("thresholds, context reserve, and recent growth guard large work", () => {
   const result = assessLanding(usage, stage, undefined, start + 60_000);
   assert.equal(result.state, "LANDING");
   assert.equal(result.estimatedStageTokens, 40_000);
-  assert.equal(result.requiredContextTokens, 44_000);
+  assert.equal(result.requiredContextTokens, 56_000);
   assert.equal(usage.recentRequestTokens?.value, 70_000);
   assert.throws(() => assessLanding(usage, { ...stage, toolCalls: -1 }), /invalid stage budget/);
+});
+
+test("landing reserve reflects scope, forecast, and missing observations", () => {
+  const usage = observeRolloutLines([tokenEvent(0, 69_999, 100_000, quota)]);
+  const stage = { additionalContextTokens: 0, toolCalls: 0, contextTokensPerTool: 0, durationMinutes: 0 };
+  const assess = (plan: typeof stage & { landingScope?: "reconcile" | "release" } = stage) =>
+    assessLanding(usage, plan, undefined, start);
+  assert.equal(assess().reserveTokens, 4_000);
+  assert.equal(assess({ ...stage, additionalContextTokens: 4_000 }).reserveTokens, 12_000);
+  assert.equal(assess({ ...stage, landingScope: "reconcile" }).reserveTokens, 12_000);
+  assert.equal(assess({ ...stage, landingScope: "release" }).reserveTokens, 16_000);
+  assert.equal(assess({ ...stage, landingScope: "release", additionalContextTokens: 14_001 }).state, "LANDING");
+  assert.equal(assessLanding(usage, stage, {
+    cautionPct: 70, preparePct: 85, landingPct: 90, reserveTokens: 5_000, maxContextAgeMs: 60_000, maxRateAgeMs: 60_000,
+  }, start).reserveTokens, 5_000);
 });
 
 test("account activity only exposes documented counters and preserves missing days", () => {
@@ -118,6 +134,50 @@ test("compaction invalidates stale context but preserves session and independent
   assert.equal(resumed.contextGrowth, null);
 });
 
+test("landing detects a rapid quota decline and forecasts within the same reset window", () => {
+  const limits = (usedPercent: number, reset = 300) => ({
+    primary: { usedPercent, windowDurationMins: 300, resetsAt: start / 1000 + reset * 60 },
+    secondary: quota.secondary,
+  });
+  const observed = (first: number, second: number, reset = 300) => observeRolloutLines([
+    tokenEvent(0, 20_000, 20_000, limits(first)),
+    tokenEvent(1, 20_000, 40_000, limits(second, reset)),
+    tokenEvent(2, 20_000, 60_000, limits(second, reset)),
+  ]);
+  const now = start + 2 * 60_000;
+  const stage = { additionalContextTokens: 5_000, toolCalls: 0, contextTokensPerTool: 0, durationMinutes: 4 };
+  assert.deepEqual(assessLanding(observed(20, 31), null, undefined, now).reasons, ["shortTerm:rapid-decline"]);
+  assert.equal(assessLanding(observed(63, 69), stage, undefined, now).state, "LANDING");
+  assert.equal(assessLanding(observed(20, 31, 301), null, undefined, now).state, "NORMAL");
+  const stale = assessLanding(observed(20, 31), stage, undefined, start + 8 * 60_000);
+  assert.equal(stale.state, "PREPARE");
+  assert.equal(stale.canStartNewStage, false);
+  assert.ok(stale.reasons.includes("shortTerm:expired"));
+});
+
+test("shared observations distinguish expiry, read failures, and zero remaining", async t => {
+  const root = await mkdtemp(join(tmpdir(), "landing-publication-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = new LocalStore(root);
+  const now = Date.now();
+  const recordedAt = new Date(now).toISOString(), expiresAt = new Date(now + 300_000).toISOString();
+  const path = join(root, "published-codex-observation.json");
+  assert.equal((await store.codexObservation()).status, "unpublished");
+  await writeFile(path, "{");
+  assert.equal((await store.codexObservation()).status, "observation-failed");
+  const snapshot = { schema: "parallel-engine.published-observation/v1", recordedAt, expiresAt,
+    sessionRef: "1".repeat(24), usage: { shortTerm: { windowMinutes: 300, usedPct: 100, observedAt: recordedAt } } };
+  await store.publishObservation(snapshot);
+  const available = await store.codexObservation();
+  assert.equal(available.status, "available");
+  assert.equal(available.observation?.shortTerm?.remainingPct, 0);
+  await store.publishObservation({ ...snapshot, recordedAt: date(0), expiresAt: date(5) });
+  assert.deepEqual(await store.codexObservation(), {
+    status: "expired", reason: "公開期限を過ぎたか、検証できる期限がありません。",
+    nextSafeAction: "選択したセッションを共有checkoutへ再公開してください。", observation: null,
+  });
+});
+
 test("partial writes and communication failure are recoverable and do not expose raw data", async t => {
   const root = await mkdtemp(join(tmpdir(), "landing-rollout-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -137,15 +197,32 @@ test("checkpoint captures Git and resumes only after outstanding tasks are recon
   const store = new LocalStore(join(root, ".state"));
   const brief = { goal: "safe landing test", constraints: ["preserve the workspace"], completed: [],
     current: "validation pending", pending: [], unverified: ["CI"], references: ["project.md"], pullRequests: ["#2"],
-    ci: ["pending"], externalTasks: [{ id: "external-run", receipt: null }], nextSafeAction: "inspect receipt" };
+    ci: ["pending"], externalTasks: [{ id: "external-run", receipt: null }], nextSafeAction: "inspect receipt",
+    verification: ["targeted check passed"], canonical: { state: "read-back", ref: "repo@sha:memory/sessions/task.md" } };
   const saved = await saveCheckpoint(root, store, "session", brief);
   assert.equal(saved.state, "CHECKPOINTED");
+  assert.equal(saved.readBack, true);
   assert.equal(saved.git.branch, "test");
   assert.equal(saved.git.changedFiles[0].path, "pending file.txt");
   const resumed = await resumeCheckpoint(root, store, "session");
   assert.equal(resumed.needsReconciliation, true);
   assert.deepEqual(resumed.requiresExternalStatus, brief.externalTasks);
   assert.equal(resumed.handoff.nextSafeAction, brief.nextSafeAction);
+  assert.deepEqual(resumed.handoff.canonical, brief.canonical);
+  assert.deepEqual(resumed.handoff.verification, brief.verification);
   await assert.rejects(saveCheckpoint(root, store, "session", { ...brief, nextSafeAction: "" }), /bounded/);
   assert.equal((await resumeCheckpoint(root, store, "session")).handoff.nextSafeAction, brief.nextSafeAction);
+
+  const cli = fileURLToPath(new URL("../src/landing-cli.ts", import.meta.url));
+  const rollout = join(root, "rollout.jsonl"), briefPath = join(root, "brief.json");
+  await writeFile(rollout, tokenEvent(0, 10_000, 100_000, quota) + "\n");
+  await writeFile(briefPath, JSON.stringify(brief));
+  const run = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [cli, "recipe", ...args], { cwd: root, encoding: "utf8" }));
+  const receipt = run("checkpoint", "session", rollout, briefPath);
+  assert.equal(receipt.readBack, true);
+  assert.equal(receipt.observation.coverage.context, "unavailable");
+  const restored = run("resume", "session", rollout);
+  assert.equal(restored.needsReconciliation, true);
+  assert.deepEqual(restored.handoff, resumed.handoff);
+  assert.equal(restored.git.priorHead, saved.git.head);
 });

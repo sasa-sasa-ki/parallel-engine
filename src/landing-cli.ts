@@ -8,12 +8,35 @@ import { LocalStore } from "./store.ts";
 import { observeAppServer } from "./usage-observation.ts";
 import { estimateLifecycle } from "./context-lifecycle.ts";
 
+function landingObservation(assessment: ReturnType<typeof assessLanding>) {
+  return { state: assessment.state, coverage: assessment.coverage, reserveTokens: assessment.reserveTokens,
+    reasons: assessment.reasons, contextRemaining: assessment.context?.remainingTokens ?? null,
+    shortTermRemainingPct: assessment.shortTerm?.remainingPct ?? null, longTermRemainingPct: assessment.longTerm?.remainingPct ?? null };
+}
+
 async function main() {
   const [operation, first, second, third, fourth, fifth, ...rest] = process.argv.slice(2);
   const root = process.cwd();
   const store = new LocalStore(resolve(root, ".parallel-state"));
   let result: unknown;
-  if (operation === "stage" && first && second && third && fourth && !fifth && !rest.length) {
+  if (operation === "recipe" && first === "checkpoint" && second && third && fourth && !fifth && !rest.length) {
+    const [{ assessment }, brief] = await Promise.all([
+      readLanding(rolloutSource(third)), readFile(fourth, "utf8"),
+    ]);
+    const saved = await saveCheckpoint(root, store, second, JSON.parse(brief));
+    result = { recipe: "checkpoint", key: second, state: saved.state, readBack: saved.readBack,
+      recordedAt: saved.recordedAt, git: { branch: saved.git.branch, head: saved.git.head, dirty: saved.git.dirty },
+      observation: landingObservation(assessment), canonical: saved.canonical ?? null, ci: saved.ci,
+      externalTasks: saved.externalTasks, nextSafeAction: saved.nextSafeAction };
+  } else if (operation === "recipe" && first === "resume" && second && third && !fourth && !fifth && !rest.length) {
+    const [{ assessment }, resumed] = await Promise.all([
+      readLanding(rolloutSource(third)), resumeCheckpoint(root, store, second),
+    ]);
+    const { priorGit, git, ...handoff } = resumed;
+    result = { recipe: "resume", key: second, ...handoff,
+      git: { branch: git.branch, head: git.head, dirty: git.dirty, priorHead: priorGit.head },
+      observation: landingObservation(assessment) };
+  } else if (operation === "stage" && first && second && third && fourth && !fifth && !rest.length) {
     if (await rolloutThreadId(first) !== third) throw new Error("selected rollout does not belong to the selected thread");
     const stage = JSON.parse(await readFile(fourth, "utf8")) as StageBudget;
     const usage = await rolloutSource(first).read();
@@ -27,6 +50,13 @@ async function main() {
     const stage = second ? JSON.parse(await readFile(second, "utf8")) as StageBudget : null;
     const policy = third ? { ...defaultLandingPolicy, ...JSON.parse(await readFile(third, "utf8")) } as LandingPolicy : undefined;
     result = await readLanding(rolloutSource(first), stage, policy);
+  } else if (operation === "hook-stage" && first && second && !third) {
+    const thread = await rolloutThreadId(first);
+    if (!thread) throw new Error("selected Codex session is unavailable");
+    const stage = second === "--clear" ? null : JSON.parse(await readFile(second, "utf8")) as StageBudget;
+    const { assessment } = await readLanding(rolloutSource(first), stage);
+    await store.landingStage(thread, stage);
+    result = { configured: stage !== null, assessment };
   } else if (operation === "account-snapshot" && first && second && !third) {
     const usage = observeAppServer(JSON.parse(await readFile(first, "utf8")), second);
     result = { usage, assessment: assessLanding(usage) };
@@ -39,7 +69,7 @@ async function main() {
   } else if (operation === "resume" && first && !second) {
     result = await resumeCheckpoint(root, store, first);
   } else {
-    throw new Error("usage: landing-cli status|account|account-activity|account-snapshot|stage|goal|lifecycle|checkpoint|resume (see docs/safe-landing.md)");
+    throw new Error("usage: landing-cli status|hook-stage|account|account-activity|account-snapshot|stage|goal|lifecycle|checkpoint|resume|recipe (see docs/safe-landing.md)");
   }
   console.log(JSON.stringify(result));
 }

@@ -1,6 +1,6 @@
 {
   "name": "@sasanoha/parallel-engine",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "type": "module",
   "private": true,
   "description": "Local-first delegation orchestration for GPT-6 High",
@@ -14,6 +14,7 @@
     "mcp": "node src/mcp-stdio.ts",
     "bench:context": "node benchmarks/context-smoke.ts",
     "context:call": "node src/context-cli.ts",
-    "usage:publish": "node src/profiler-cli.ts publish-status"
+    "usage:publish": "node src/profiler-cli.ts publish-status",
+    "simulator:build": "node scripts/build-landing-simulator.ts"
   }
 }
