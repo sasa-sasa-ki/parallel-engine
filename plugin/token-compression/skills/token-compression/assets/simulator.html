@@ -73,7 +73,7 @@ const labels = { context: "仮想コンテキスト", shortTerm: "仮想短期�
 const messages = { unavailable: "取得不能", expired: "観測失効", "caution-threshold": "注意閾値に到達",
   "prepare-threshold": "着地準備の閾値に到達", "landing-threshold": "着地閾値に到達", "rapid-decline": "残量が急減",
   "stage-forecast": "工程中に閾値へ到達する見込み", "insufficient-landing-reserve": "工程と着地の予備量を確保できない",
-  "large-stage-without-observation": "観測不足のため大型工程を抑制" };
+  "large-stage-without-observation": "観測不足のため大型工程を抑制", "emergency-save": "緊急保存を選択" };
 let checkpoint = null, checkpointed = false, notice = "";
 const format = value => Intl.NumberFormat("ja-JP").format(value);
 const values = () => Object.fromEntries(ids.map(id => [id, element(id).tagName === "SELECT" ? element(id).value : element(id).valueAsNumber]));
@@ -108,7 +108,8 @@ function render() {
     const [source, reason] = item.split(":");
     return `${labels[source] ?? source} — ${messages[reason] ?? reason}`;
   }).join("・") ?? "";
-  element("next").textContent = names[state] ?? "";
+  element("next").textContent = state === "LANDING" && result.checkpointOnly
+    ? "新規CIや大型取得を開始せず、既知の状態と再開点を保存します。" : names[state] ?? "";
   element("checkpoint").textContent = notice;
   element("advance").disabled = !valid || !result.canStartNewStage || checkpointed;
   element("save").disabled = !valid;
@@ -148,11 +149,10 @@ element("save").onclick = () => {
 };
 element("resume").onclick = () => {
   const data = checkpoint.values;
-  // Older saved simulations stored a numeric override. Resume at the next supported tier.
+  // A previous short-save reserve did not request an immediate emergency stop.
   const reserve = typeof data.reserve === "number"
-    ? data.reserve <= landingReserves.emergency ? "emergency"
-      : data.reserve <= landingReserves.light ? "light" : "standard"
-    : ({ checkpoint: "emergency", reconcile: "light", release: "standard" })[data.reserve] ?? data.reserve;
+    ? data.reserve <= landingReserves.light ? "light" : "standard"
+    : ({ checkpoint: "light", reconcile: "light", release: "standard" })[data.reserve] ?? data.reserve;
   restore({ ...data, reserve });
   checkpointed = false;
   notice = `再開しました。保存時の判定 ${checkpoint.state}。`;

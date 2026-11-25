@@ -65,6 +65,11 @@ test("adaptive decision prioritizes missing evidence and preserves applicable au
   assert.ok(authority.required.includes("workspace-charter"));
   assert.ok(authority.required.includes("counterevidence"));
   assert.equal(selectContext({ task: "review", sources: 1, estimatedSourceTokens: 9000, semanticDelegation: true }).strategy, "local-projection");
+  const candidate = { task: "review", sources: 1, estimatedSourceTokens: 9000, semanticDelegation: true, localInferenceApproved: true };
+  assert.equal(selectContext(candidate).strategy, "local-inference");
+  assert.equal(selectContext({ ...candidate, semanticRoles: 4 }).strategy, "local-dag");
+  for (const limit of [{ cpuSufficient: true }, { cachedInputPct: 90 }, { latencyBudgetMs: 1000, projectedInferenceMs: 1500 },
+    { proposedRoundTrips: 3 }]) assert.equal(selectContext({ ...candidate, ...limit }).strategy, "local-projection");
   assert.throws(() => selectContext({ task: "dialogue", sources: null }));
 });
 

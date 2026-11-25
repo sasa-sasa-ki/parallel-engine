@@ -40,6 +40,6 @@ Highが対話・設計・実装・最終判断を担う。短い会話では呼�
 
 その回答に使った投影の圧縮率が必要なら `project-profile` または `diagnostics-profile` を通常操作と同じ引数で使用し、対象本文の推定として表示する。根拠のない推定は取得不能とする。表示だけのための毎回のツール呼び出しや生ログの問い合わせは省く。
 
-専用v-cへのdelegateはGateway実機品質確認と並行GPU作業との調整が済むまで通常運用に含めない。外部有料APIや任意シェルへのfallbackを行わない。Workspace App側の権限や承認を変更しない。返却値のlocal-only・incomplete・未校正proxyを保持し、実Plus利用枠の削減とは区別する。
+専用v-cへの委譲はGatewayの登録・実機品質・GPUの調整を確認した環境でのみ使う。固定操作は `["delegate-profile","<許可済み相対ファイル>","<相談する意味判断>","<抽出語>","1800"]` と、複数の観点が必要な場合の `delegate-dag`。最初にCPUの抽出で足りるか判断する。結果IDは `status`、原文は `specialist.evidenceRef` から `evidence` で読む。不完全な結果、未登録、GPU不足は明示し、判断が必要ならHighへ戻す。外部有料APIや任意シェルへのfallbackを行わない。Workspace App側の権限や承認を変更しない。返却値のlocal-only・incomplete・未校正proxyを保持し、実Plus利用枠の削減とは区別する。
 
 Appが未接続なら接続・インストールを案内する。新規MCP登録は必要ない場合があるが、接続済みであると推測しない。

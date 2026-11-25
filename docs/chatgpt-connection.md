@@ -61,3 +61,6 @@ Parallel EngineローカルCLIの `run <packet> --profile-tokens` と `resume <p
 ```
 
 単位は `payload-bytes`、`codex-total-tokens`、`codex-uncached-input-tokens`。試行順、品質の判定根拠、対象範囲はベンチマークの記録で保持する。
+# ローカル横断引継ぎ
+
+作業場内で読み取りを許可された資料は `node src/context-local.ts <plan.json> --handoff` で照合できる。計画には `canonicalRoot`、`workspaceRoot`、`projectId`、`captureRef`、最大4件の `workspaceReads` を指定する。既読で保持している正本blobは `knownBlobs` に正本相対パスとblob SHAを指定すると本文を再取得しない。GitHubの現行mainと一致するローカル正本を使い、作業場のGitと取得済みPR・CI写しを照合する。写しの時刻と根拠IDは返却する。MCP経由の読み取り範囲は既存のAction Contractに従う。
