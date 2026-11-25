@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { resumeCheckpoint, saveCheckpoint } from "../src/landing-checkpoint.ts";
 import { observeRolloutLines, rolloutSource } from "../src/rollout-observation.ts";
@@ -35,9 +36,24 @@ test("thresholds, context reserve, and recent growth guard large work", () => {
   const result = assessLanding(usage, stage, undefined, start + 60_000);
   assert.equal(result.state, "LANDING");
   assert.equal(result.estimatedStageTokens, 40_000);
-  assert.equal(result.requiredContextTokens, 44_000);
+  assert.equal(result.requiredContextTokens, 56_000);
   assert.equal(usage.recentRequestTokens?.value, 70_000);
   assert.throws(() => assessLanding(usage, { ...stage, toolCalls: -1 }), /invalid stage budget/);
+});
+
+test("landing reserve reflects scope, forecast, and missing observations", () => {
+  const usage = observeRolloutLines([tokenEvent(0, 69_999, 100_000, quota)]);
+  const stage = { additionalContextTokens: 0, toolCalls: 0, contextTokensPerTool: 0, durationMinutes: 0 };
+  const assess = (plan: typeof stage & { landingScope?: "reconcile" | "release" } = stage) =>
+    assessLanding(usage, plan, undefined, start);
+  assert.equal(assess().reserveTokens, 4_000);
+  assert.equal(assess({ ...stage, additionalContextTokens: 4_000 }).reserveTokens, 12_000);
+  assert.equal(assess({ ...stage, landingScope: "reconcile" }).reserveTokens, 12_000);
+  assert.equal(assess({ ...stage, landingScope: "release" }).reserveTokens, 16_000);
+  assert.equal(assess({ ...stage, landingScope: "release", additionalContextTokens: 14_001 }).state, "LANDING");
+  assert.equal(assessLanding(usage, stage, {
+    cautionPct: 70, preparePct: 85, landingPct: 90, reserveTokens: 5_000, maxContextAgeMs: 60_000, maxRateAgeMs: 60_000,
+  }, start).reserveTokens, 5_000);
 });
 
 test("account activity only exposes documented counters and preserves missing days", () => {
@@ -196,4 +212,17 @@ test("checkpoint captures Git and resumes only after outstanding tasks are recon
   assert.deepEqual(resumed.handoff.verification, brief.verification);
   await assert.rejects(saveCheckpoint(root, store, "session", { ...brief, nextSafeAction: "" }), /bounded/);
   assert.equal((await resumeCheckpoint(root, store, "session")).handoff.nextSafeAction, brief.nextSafeAction);
+
+  const cli = fileURLToPath(new URL("../src/landing-cli.ts", import.meta.url));
+  const rollout = join(root, "rollout.jsonl"), briefPath = join(root, "brief.json");
+  await writeFile(rollout, tokenEvent(0, 10_000, 100_000, quota) + "\n");
+  await writeFile(briefPath, JSON.stringify(brief));
+  const run = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [cli, "recipe", ...args], { cwd: root, encoding: "utf8" }));
+  const receipt = run("checkpoint", "session", rollout, briefPath);
+  assert.equal(receipt.readBack, true);
+  assert.equal(receipt.observation.coverage.context, "unavailable");
+  const restored = run("resume", "session", rollout);
+  assert.equal(restored.needsReconciliation, true);
+  assert.deepEqual(restored.handoff, resumed.handoff);
+  assert.equal(restored.git.priorHead, saved.git.head);
 });

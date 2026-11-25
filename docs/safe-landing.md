@@ -12,6 +12,8 @@ node src/landing-cli.ts resume '<同じ作業の識別子>'
 node src/landing-cli.ts goal '<認証済みCodexの絶対パス>' '<thread ID>'
 node src/landing-cli.ts stage '<現在のrollout.jsonl>' '<認証済みCodexの絶対パス>' '<thread ID>' '<stage.json>'
 node src/landing-cli.ts lifecycle '<lifecycle.json>'
+node src/landing-cli.ts recipe checkpoint '<同じ作業の識別子>' '<現在のrollout.jsonl>' '<brief.json>'
+node src/landing-cli.ts recipe resume '<同じ作業の識別子>' '<現在のrollout.jsonl>'
 ```
 
 `status` はロールアウトの末尾1 MiBをPC内で照合する。コンテキストは直近のリクエストからの推定で、累計tokensとは独立。`account` はApp Serverの `account/rateLimits/read` を1回呼び、短期・長期の使用率とリセット時刻を読む。`account-snapshot <reply.json> <observedAt>` で、別の認証済みクライアントが取得した応答も入力できる。[App Serverの公式仕様](https://learn.chatgpt.com/docs/app-server)
@@ -24,9 +26,9 @@ node src/landing-cli.ts lifecycle '<lifecycle.json>'
 {"additionalContextTokens":5000,"toolCalls":4,"contextTokensPerTool":600,"durationMinutes":2}
 ```
 
-既定は70%でCAUTION、85%でPREPARE、90%でLANDING。予定量または最近の増加速度による予測と、着地用の4,000 tokensを合計し、残りが足りない場合もLANDING。`status` の第3ファイル引数で閾値・予備量・観測寿命を上書きできる。状態がLANDINGに達したら新しい工程を止め、進行中の変更を安全な区切りまで進め、最小検証を記録する。
+既定は70%でCAUTION、85%でPREPARE、90%でLANDING。予定量または最近の増加速度による予測と着地予備量を合計し、残りが足りない場合もLANDING。簡単な保存は4,000、正本・Git・CI・外部タスクの照合や4,000 tokens以上の工程予測、PREPAREでは12,000、複数サービスの統合・配布や利用枠の急減などでLANDINGを直接検出したときは16,000 tokensを確保する。着地の規模が分かる場合は工程の `landingScope` に `checkpoint`／`reconcile`／`release` を指定すると、その規模以上を適用する。`status` の第3ファイル引数で閾値・予備量・観測寿命を上書きできる。状態がLANDINGに達したら新しい工程を止め、進行中の変更を安全な区切りまで進め、最小検証を記録する。
 
-同じリセット窓で5分以内に利用枠が10ポイント以上減った場合はLANDING。工程の終了までに85%または90%の使用率へ達する見込みでも早めに判定する。取得不能・失効はそれぞれ理由を表示し、未観測の枠を有余裕とは扱わない。観測が不足したまま工程の予測が着地予備量以上ならPREPARE。 `hook-stage` で選んだセッションの工程予算をフックにも適用し、工程終了時は同じコマンドのファイル引数を `--clear` にする。
+同じリセット窓で5分以内に利用枠が10ポイント以上減った場合はLANDING。工程の終了までに85%または90%の使用率へ達する見込みでも早めに判定する。取得不能・失効はそれぞれ理由を表示し、未観測の枠を有余裕とは扱わない。観測が不足したまま工程の予測が4,000 tokens以上ならPREPARE。明示の `reserveTokens` がある場合は従来どおり固定値を使う。 `hook-stage` で選んだセッションの工程予算をフックにも適用し、工程終了時は同じコマンドのファイル引数を `--clear` にする。
 
 `stage` は選んだロールアウトとthread IDの一致を確認し、`thread/goal/get` で目標の予算・利用量・状態を取得する。`expectedGoalTokens` を `stage.json` に加えると、進行中の目標の残予算を工程予測と比較する。予算不足、または工程が着地予備量を使う見込みならPREPARE、使い切りはLANDING。取得不能時は既存の文脈・利用枠で判定する。目標の記録と利用枠は独立した観測で、製品CLIの目標操作は読み取り専用。
 
@@ -53,6 +55,8 @@ node src/landing-cli.ts lifecycle '<lifecycle.json>'
 ```
 
 状態・Gitのbranch/HEAD・dirty state・変更ファイルを`.parallel-state/`に保存し、同じ内容を読み戻せた時点でCHECKPOINTEDを返す。検証待ちや失敗もbriefに残す。外部taskの応答が失われた場合はIDと確認済みreceiptを保持し、receiptが分からない場合は`null`を指定する。正本の継続記録は既存の`memory/sessions/`へ保存し、実際に読み戻せた場合だけ `canonical.state` を `read-back` にする。未完了なら `pending` を指定する。再開コマンドはGitの差分と再照合の要否を返す。対象の正本・CI・外部taskの現行状態を既存ツールで照合してから、保存済みの`nextSafeAction`へ進む。briefと正本には生ログ、シークレット、会話全文を入れない。
+
+固定Recipeは残量観測とローカルGit・チェックポイントの操作を1回にまとめる。保存は検証済みbriefを使い、保存直後に同じ内容を読み戻す。再開の結果には現行観測と、再照合が必要な正本・CI・外部タスクの参照が含まれる。外部の現行状態は応答に含まれる既存の参照から照合する。観測が取得不能でも保存でき、取得不能をそのまま返す。
 
 ### Codex hookの導入
 

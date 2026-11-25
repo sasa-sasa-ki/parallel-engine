@@ -41,7 +41,7 @@
         <label>消費速度（tokens / 分）<input id="speed" type="number" min="0" max="1000000000" value="3000" required></label>
         <label>工程予算（tokens）<input id="stage" type="number" min="0" max="1000000000" value="9500" required></label>
         <label>工程時間（分）<input id="minutes" type="number" min="0" max="60" value="3" required></label>
-        <label>着地予備量（tokens）<input id="reserve" type="number" min="1" max="1000000000" value="4000" required></label>
+        <label>着地の規模<select id="reserve"><option value="checkpoint">短い保存（4K〜）</option><option value="reconcile">照合を伴う着地（12K〜）</option><option value="release">統合・配布を伴う着地（16K）</option></select></label>
         <label>残量観測<select id="scenario"><option value="normal">正常</option><option value="missing">取得不能</option><option value="expired">失効</option><option value="drop">急減</option></select></label>
       </div>
     </fieldset>
@@ -55,7 +55,7 @@
   <section aria-label="判定結果">
     <article><output id="state" aria-live="polite"></output><span id="remaining"></span></article>
     <progress id="usage-meter" max="100" aria-label="仮想予算の使用率"></progress>
-    <p id="reason"></p><p id="next"></p>
+    <p id="reserve-result"></p><p id="reason"></p><p id="next"></p>
     <p id="checkpoint" aria-live="polite"></p>
   </section>
   <section><h2>観測範囲の疑似トークン内訳</h2><small>工程入力に対する例示配分</small><dl id="breakdown"></dl></section>
@@ -76,7 +76,7 @@ const messages = { unavailable: "取得不能", expired: "観測失効", "cautio
   "large-stage-without-observation": "観測不足のため大型工程を抑制" };
 let checkpoint = null, checkpointed = false, notice = "";
 const format = value => Intl.NumberFormat("ja-JP").format(value);
-const values = () => Object.fromEntries(ids.map(id => [id, id === "scenario" ? element(id).value : element(id).valueAsNumber]));
+const values = () => Object.fromEntries(ids.map(id => [id, element(id).tagName === "SELECT" ? element(id).value : element(id).valueAsNumber]));
 const restore = data => { for (const id of ids) element(id).value = data[id]; };
 function assessment(data) {
   const now = Date.now(), observedAt = new Date(data.scenario === "expired" ? now - 16 * 60_000 : now).toISOString();
@@ -89,8 +89,8 @@ function assessment(data) {
     usage.longTerm = { usedPct: 0, windowMinutes: 10080, resetsAt: null, observedAt };
     if (data.scenario === "drop") usage.rateTrends = { shortTerm: { increasePct: 15, intervalMs: 60_000, observedAt } };
   }
-  return assessLanding(usage, { additionalContextTokens: data.stage, toolCalls: 0, contextTokensPerTool: 0, durationMinutes: data.minutes },
-    { ...defaultLandingPolicy, reserveTokens: data.reserve }, now);
+  return assessLanding(usage, { additionalContextTokens: data.stage, toolCalls: 0, contextTokensPerTool: 0, durationMinutes: data.minutes,
+    landingScope: data.reserve }, defaultLandingPolicy, now);
 }
 function render() {
   const data = values();
@@ -103,6 +103,7 @@ function render() {
   element("remaining").textContent = result?.context ? `残量 ${format(data.left)} / ${format(data.total)} tokens` : "残量 取得不能";
   if (result?.context) element("usage-meter").value = result.context.usedPct;
   else element("usage-meter").removeAttribute("value");
+  element("reserve-result").textContent = result ? "適用した着地予備量 " + format(result.reserveTokens) + " tokens" : "";
   element("reason").textContent = result?.reasons.map(item => {
     const [source, reason] = item.split(":");
     return `${labels[source] ?? source} — ${messages[reason] ?? reason}`;
@@ -146,7 +147,13 @@ element("save").onclick = () => {
   render();
 };
 element("resume").onclick = () => {
-  restore(checkpoint.values);
+  const data = checkpoint.values;
+  // Older saved simulations stored a numeric override. Resume at the next supported tier.
+  const reserve = typeof data.reserve === "number"
+    ? data.reserve <= landingReserves.checkpoint ? "checkpoint"
+      : data.reserve <= landingReserves.reconcile ? "reconcile" : "release"
+    : data.reserve;
+  restore({ ...data, reserve });
   checkpointed = false;
   notice = `再開しました。保存時の判定 ${checkpoint.state}。`;
   render();
