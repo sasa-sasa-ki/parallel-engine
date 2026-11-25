@@ -8,13 +8,15 @@
     "node": ">=24"
   },
   "scripts": {
-    "test": "node --test tests/engine.test.ts tests/cost.test.ts tests/review.test.ts tests/cli.test.ts tests/context.test.ts tests/context-cli.test.ts tests/token-profiler.test.ts tests/safe-landing.test.ts tests/context-025.test.ts",
-    "check": "node --check src/engine.ts && node --check src/cli.ts && node --check src/source.ts && node --check src/tokens.ts && node --check src/context.ts && node --check src/bridge-provider.ts && node --check src/specialist.ts && node --check src/compact-tools.ts && node --check src/mcp-stdio.ts && node --check src/context-cli.ts && node --check src/landing-cli.ts && node --check src/landing-hook.ts && node --check src/context-local.ts && node --check src/codex-usage.ts && node --check src/token-profiler.ts && node --check src/profiler-cli.ts && node --check benchmarks/codex-usage.ts && node --check benchmarks/codex-fixture-mcp.ts && node --check benchmarks/work-practice.ts && node --check benchmarks/specialist-practice.ts && node --check benchmarks/high-practice.ts && node --check benchmarks/codex-lifecycle.ts && node --check benchmarks/recipe-local.ts && node --check benchmarks/tokenizer-fixtures.ts && npm run test",
+    "test": "node --test tests/engine.test.ts tests/cost.test.ts tests/review.test.ts tests/cli.test.ts tests/context.test.ts tests/context-cli.test.ts tests/token-profiler.test.ts tests/safe-landing.test.ts tests/context-025.test.ts tests/codex-control.test.ts",
+    "check": "node --check src/engine.ts && node --check src/cli.ts && node --check src/source.ts && node --check src/tokens.ts && node --check src/context.ts && node --check src/bridge-provider.ts && node --check src/specialist.ts && node --check src/compact-tools.ts && node --check src/mcp-stdio.ts && node --check src/context-cli.ts && node --check src/landing-cli.ts && node --check src/landing-hook.ts && node --check src/context-local.ts && node --check src/codex-usage.ts && node --check src/token-profiler.ts && node --check src/profiler-cli.ts && node --check benchmarks/codex-usage.ts && node --check benchmarks/codex-fixture-mcp.ts && node --check benchmarks/work-practice.ts && node --check benchmarks/specialist-practice.ts && node --check benchmarks/high-practice.ts && node --check benchmarks/codex-lifecycle.ts && node --check benchmarks/recipe-local.ts && node --check benchmarks/tokenizer-fixtures.ts && node --check src/codex-control.ts && npm run test",
     "start": "node src/cli.ts",
     "mcp": "node src/mcp-stdio.ts",
     "bench:context": "node benchmarks/context-smoke.ts",
     "context:call": "node src/context-cli.ts",
     "usage:publish": "node src/profiler-cli.ts publish-status",
-    "simulator:build": "node scripts/build-landing-simulator.ts"
+    "simulator:build": "node scripts/build-landing-simulator.ts",
+    "usage:account": "node src/landing-cli.ts account",
+    "codex:read": "node src/codex-control.ts"
   }
 }
