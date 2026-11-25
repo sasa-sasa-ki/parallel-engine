@@ -26,7 +26,20 @@ node src/landing-cli.ts recipe resume '<同じ作業の識別子>' '<現在のro
 {"additionalContextTokens":5000,"toolCalls":4,"contextTokensPerTool":600,"durationMinutes":2}
 ```
 
-既定は70%でCAUTION、85%でPREPARE、90%でLANDING。予定量または最近の増加速度による予測と着地予備量を合計し、残りが足りない場合もLANDING。簡単な保存は4,000、正本・Git・CI・外部タスクの照合や4,000 tokens以上の工程予測、PREPAREでは12,000、複数サービスの統合・配布や利用枠の急減などでLANDINGを直接検出したときは16,000 tokensを確保する。着地の規模が分かる場合は工程の `landingScope` に `checkpoint`／`reconcile`／`release` を指定すると、その規模以上を適用する。`status` の第3ファイル引数で閾値・予備量・観測寿命を上書きできる。状態がLANDINGに達したら新しい工程を止め、進行中の変更を安全な区切りまで進め、最小検証を記録する。
+既定の使用率閾値は70%でCAUTION、85%でPREPARE、90%でLANDING。利用枠は短期・長期の割合と速度を独立して判定する。コンテキストでは工程予測と着地予備量の合計を残りと比較する。
+
+| 着地方式 | 暫定予備量 | 保存と照合 |
+|---|---:|---|
+| Emergency | 4,000 | 既知のGit・CI・task、未確認事項、再開点を保存。新規CI・大型取得は開始しない |
+| Light | 12,000 | 小さな工程の保存とローカル読み戻し |
+| Standard | 16,000 | 正本・Git・既存CI receipt・外部taskの照合を伴う保存 |
+| Full | 40,000 | 複数サービスの統合・配布・復旧座標を揃える着地 |
+
+通常はLightを予定し、大型工程またはPREPARE以上ではStandardを予定する。Fullが必要な工程では事前に `landingMode` を `full` に設定する。急減、上限通知、目標予算枯渇、予定した着地の余裕不足ではEmergencyへ切り替える。旧 `landingScope` の `checkpoint`／`reconcile`／`release` は引き続き4K／12K／16Kの指定として受け付ける。
+
+`landing-cli.ts calibrate <測定JSON>` は `[{ "mode": "full", "peakContextIncrease": 28263 }]` などのコンテキスト増分から、観測最大値に25%と1K刻みの余裕を設けた `reserveOverrides` を出力する。暫定値を下限にし、採用する場合は `status` の第3ファイル引数へ渡す。旧 `reserveTokens` の明示上書きも利用できる。
+
+工程末は作業worktreeから `recipe checkpoint <key> <rollout> <brief> --shared-checkout <共有checkout>` で同じキーを更新する。Gitの記録は作業worktree、保存先は同じGitリポジトリの共有checkoutになる。次回は共有checkoutから `recipe resume <key> <rollout> --compact` を使う。保存時と異なるbranch／HEADは照合対象になる。Emergencyでは共有checkoutから `recipe emergency <key> <brief>` を使う。この経路はローカル保存と読み戻しだけを行い、briefに `knownGit` があれば既知の座標として保持する。再開時は毎回Gitを照合する。
 
 同じリセット窓で5分以内に利用枠が10ポイント以上減った場合はLANDING。工程の終了までに85%または90%の使用率へ達する見込みでも早めに判定する。取得不能・失効はそれぞれ理由を表示し、未観測の枠を有余裕とは扱わない。観測が不足したまま工程の予測が4,000 tokens以上ならPREPARE。明示の `reserveTokens` がある場合は従来どおり固定値を使う。 `hook-stage` で選んだセッションの工程予算をフックにも適用し、工程終了時は同じコマンドのファイル引数を `--clear` にする。
 

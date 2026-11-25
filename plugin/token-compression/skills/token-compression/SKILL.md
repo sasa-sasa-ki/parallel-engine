@@ -33,13 +33,13 @@ Highが対話・設計・実装・最終判断を担う。短い会話では呼�
 
 次のCodex指示は観測済みの状態に合わせる。NORMALは連続した実装・比較、CAUTIONは工程を絞る、PREPAREは重要な実装・検証を優先、LANDINGは新規工程を止めて保存、CHECKPOINTEDは正本・Git・CI・外部taskを照合して再開。観測が欠ける場合や古い場合は余裕を推定しない。利用枠の割合から絶対トークン数を求めない。
 
-着地予備量は短い保存で4K、照合を伴う着地で12K、統合・配布や急減への着地で16Kを目安にする。Codexのローカル実行では `landing-cli.ts recipe checkpoint`／`recipe resume` で残量観測と保存・読み戻し、または再開時のGit照合をまとめる。正本・CI・外部タスクの現行状態は各参照先で確認する。
+着地予備量の暫定値はEmergency 4K、Light 12K、Standard 16K、Full 40K。Codexは工程終了ごとに共有checkoutへ `landing-cli.ts recipe checkpoint` で短い記録を更新し、次回は同じcheckoutから `recipe resume --compact` で照合を始める。Emergencyでは新規CI・大型取得を開始せず、`recipe emergency` で既知の状態・未確認事項・再開点を保存する。正本・CI・外部タスクは余裕のある着地または再開時に照合する。
 ## トークン消費テスト
 
 本人が「トークン消費テスト」と明示した場合だけ、既存Workspace Appの `token_compression_simulator` を引数なしで1回呼んで、模擬モードを開く。以降の入力、時間経過、保存と再開は画面内で完結する。実測値や正本を読み込まない。このツールが見えない場合はWorkspace Appのツールの更新状況を案内する。同梱の `assets/simulator.html` を提供できる場合はブラウザーで使える模擬版として渡せる。
 
 その回答に使った投影の圧縮率が必要なら `project-profile` または `diagnostics-profile` を通常操作と同じ引数で使用し、対象本文の推定として表示する。根拠のない推定は取得不能とする。表示だけのための毎回のツール呼び出しや生ログの問い合わせは省く。
 
-専用v-cへのdelegateはGateway実機品質確認と並行GPU作業との調整が済むまで通常運用に含めない。外部有料APIや任意シェルへのfallbackを行わない。Workspace App側の権限や承認を変更しない。返却値のlocal-only・incomplete・未校正proxyを保持し、実Plus利用枠の削減とは区別する。
+専用v-cへの委譲はGatewayの登録・実機品質・GPUの調整を確認した環境でのみ使う。固定操作は `["delegate-profile","<許可済み相対ファイル>","<相談する意味判断>","<抽出語>","1800"]` と、複数の観点が必要な場合の `delegate-dag`。最初にCPUの抽出で足りるか判断する。結果IDは `status`、原文は `specialist.evidenceRef` から `evidence` で読む。不完全な結果、未登録、GPU不足は明示し、判断が必要ならHighへ戻す。外部有料APIや任意シェルへのfallbackを行わない。Workspace App側の権限や承認を変更しない。返却値のlocal-only・incomplete・未校正proxyを保持し、実Plus利用枠の削減とは区別する。
 
 Appが未接続なら接続・インストールを案内する。新規MCP登録は必要ない場合があるが、接続済みであると推測しない。

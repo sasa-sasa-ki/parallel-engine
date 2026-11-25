@@ -1,31 +1,43 @@
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { parseArgs } from "node:util";
 import { appServerUsageSource, readAccountActivity, readThreadGoal } from "./app-server-usage.ts";
-import { resumeCheckpoint, saveCheckpoint } from "./landing-checkpoint.ts";
+import { checkpointStoreRoot, resumeCheckpoint, saveCheckpoint } from "./landing-checkpoint.ts";
 import { rolloutSource, rolloutThreadId } from "./rollout-observation.ts";
-import { assessLanding, defaultLandingPolicy, readLanding, type LandingPolicy, type StageBudget } from "./safe-landing.ts";
+import { assessLanding, calibrateLandingReserves, defaultLandingPolicy, readLanding, type LandingPolicy, type StageBudget } from "./safe-landing.ts";
 import { LocalStore } from "./store.ts";
 import { observeAppServer } from "./usage-observation.ts";
 import { estimateLifecycle } from "./context-lifecycle.ts";
 
 function landingObservation(assessment: ReturnType<typeof assessLanding>) {
   return { state: assessment.state, coverage: assessment.coverage, reserveTokens: assessment.reserveTokens,
+    landingMode: assessment.landingMode, checkpointOnly: assessment.checkpointOnly,
     reasons: assessment.reasons, contextRemaining: assessment.context?.remainingTokens ?? null,
     shortTermRemainingPct: assessment.shortTerm?.remainingPct ?? null, longTermRemainingPct: assessment.longTerm?.remainingPct ?? null };
 }
 
 async function main() {
-  const [operation, first, second, third, fourth, fifth, ...rest] = process.argv.slice(2);
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+    "shared-checkout": { type: "string" }, compact: { type: "boolean" }, clear: { type: "boolean" },
+  } });
+  const [operation, first, second, third, fourth, fifth, ...rest] = positionals;
   const root = process.cwd();
-  const store = new LocalStore(resolve(root, ".parallel-state"));
+  const isLanding = operation === "recipe" || operation === "checkpoint" || operation === "resume";
+  if ((!isLanding && values["shared-checkout"]) || (values.compact && !(operation === "recipe" && first === "resume"))
+    || (values.clear && !(operation === "hook-stage" && first && !second)))
+    throw new Error("invalid options for this landing operation");
+  const store = new LocalStore(await checkpointStoreRoot(root, values["shared-checkout"]));
   let result: unknown;
-  if (operation === "recipe" && first === "checkpoint" && second && third && fourth && !fifth && !rest.length) {
+  if (operation === "recipe" && first === "emergency" && second && third && !fourth && !fifth && !rest.length) {
+    const saved = await saveCheckpoint(root, store, second, JSON.parse(await readFile(third, "utf8")), true);
+    result = { recipe: "emergency", key: second, state: saved.state, readBack: saved.readBack,
+      recordedAt: saved.recordedAt, git: saved.git, nextSafeAction: saved.nextSafeAction };
+  } else if (operation === "recipe" && first === "checkpoint" && second && third && fourth && !fifth && !rest.length) {
     const [{ assessment }, brief] = await Promise.all([
       readLanding(rolloutSource(third)), readFile(fourth, "utf8"),
     ]);
     const saved = await saveCheckpoint(root, store, second, JSON.parse(brief));
     result = { recipe: "checkpoint", key: second, state: saved.state, readBack: saved.readBack,
-      recordedAt: saved.recordedAt, git: { branch: saved.git.branch, head: saved.git.head, dirty: saved.git.dirty },
+      recordedAt: saved.recordedAt, git: saved.git && { branch: saved.git.branch, head: saved.git.head, dirty: saved.git.dirty },
       observation: landingObservation(assessment), canonical: saved.canonical ?? null, ci: saved.ci,
       externalTasks: saved.externalTasks, nextSafeAction: saved.nextSafeAction };
   } else if (operation === "recipe" && first === "resume" && second && third && !fourth && !fifth && !rest.length) {
@@ -33,8 +45,11 @@ async function main() {
       readLanding(rolloutSource(third)), resumeCheckpoint(root, store, second),
     ]);
     const { priorGit, git, ...handoff } = resumed;
-    result = { recipe: "resume", key: second, ...handoff,
-      git: { branch: git.branch, head: git.head, dirty: git.dirty, priorHead: priorGit.head },
+    const data = values.compact ? { recordedAt: handoff.recordedAt, gitNeedsReview: handoff.gitNeedsReview,
+      needsReconciliation: handoff.needsReconciliation, handoff: handoff.handoff,
+      ...(handoff.nextSafeAction === handoff.handoff.nextSafeAction ? {} : { nextSafeAction: handoff.nextSafeAction }) } : handoff;
+    result = { recipe: "resume", key: second, ...data,
+      git: { branch: git.branch, head: git.head, dirty: git.dirty, priorHead: priorGit.head ?? null },
       observation: landingObservation(assessment) };
   } else if (operation === "stage" && first && second && third && fourth && !fifth && !rest.length) {
     if (await rolloutThreadId(first) !== third) throw new Error("selected rollout does not belong to the selected thread");
@@ -44,16 +59,20 @@ async function main() {
     result = { usage, assessment: assessLanding(usage, stage, undefined, Date.now(), goal) };
   } else if (operation === "lifecycle" && first && !second) {
     result = estimateLifecycle(JSON.parse(await readFile(first, "utf8")));
+  } else if (operation === "calibrate" && first && !second) {
+    const samples: unknown = JSON.parse(await readFile(first, "utf8"));
+    if (!Array.isArray(samples)) throw new Error("landing measurements must be an array");
+    result = { reserveOverrides: calibrateLandingReserves(samples) };
   } else if (operation === "goal" && first && second && !third) {
     result = { goal: await readThreadGoal(first, second) };
   } else if (operation === "status" && first && !fourth && !fifth) {
     const stage = second ? JSON.parse(await readFile(second, "utf8")) as StageBudget : null;
     const policy = third ? { ...defaultLandingPolicy, ...JSON.parse(await readFile(third, "utf8")) } as LandingPolicy : undefined;
     result = await readLanding(rolloutSource(first), stage, policy);
-  } else if (operation === "hook-stage" && first && second && !third) {
+  } else if (operation === "hook-stage" && first && (second || values.clear) && !third) {
     const thread = await rolloutThreadId(first);
     if (!thread) throw new Error("selected Codex session is unavailable");
-    const stage = second === "--clear" ? null : JSON.parse(await readFile(second, "utf8")) as StageBudget;
+    const stage = values.clear ? null : JSON.parse(await readFile(second, "utf8")) as StageBudget;
     const { assessment } = await readLanding(rolloutSource(first), stage);
     await store.landingStage(thread, stage);
     result = { configured: stage !== null, assessment };
@@ -69,7 +88,7 @@ async function main() {
   } else if (operation === "resume" && first && !second) {
     result = await resumeCheckpoint(root, store, first);
   } else {
-    throw new Error("usage: landing-cli status|hook-stage|account|account-activity|account-snapshot|stage|goal|lifecycle|checkpoint|resume|recipe (see docs/safe-landing.md)");
+    throw new Error("usage: landing-cli status|hook-stage|account|account-activity|account-snapshot|stage|goal|lifecycle|calibrate|checkpoint|resume|recipe (see docs/safe-landing.md)");
   }
   console.log(JSON.stringify(result));
 }

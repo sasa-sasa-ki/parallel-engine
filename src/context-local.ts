@@ -7,6 +7,7 @@ import { ContextEngine, assertContextRef } from "./context.ts";
 import { contextPacket, type ContextFragment } from "./context-packet.ts";
 import { LocalStore } from "./store.ts";
 import { record, observationTime } from "./usage-observation.ts";
+import { reconcileCheckout } from "./workflow-recipe.ts";
 
 const execute = promisify(execFile);
 const canonRemote = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)sasa-sasa-ki\/memorizer-data(?:\.git)?\/?$/i;
@@ -68,11 +69,55 @@ async function project(request: Record<string, unknown>) {
   return { ...await engine.project(options), ...(kind === "workspace" ? {} : { kind, sourceRef, capturedAt }) };
 }
 
+async function handoffPlan(value: unknown) {
+  const { canonicalRoot, workspaceRoot, projectId, captureRef, workspaceReads, knownBlobs } = record(value);
+  if (typeof canonicalRoot !== "string" || !isAbsolute(canonicalRoot) || typeof workspaceRoot !== "string"
+    || !isAbsolute(workspaceRoot) || typeof projectId !== "string" || !/^[a-z0-9-]{1,80}$/.test(projectId)
+    || typeof captureRef !== "string" || !Array.isArray(workspaceReads) || workspaceReads.length > 4)
+    throw new Error("handoff requires explicit canonical and workspace roots, project ID and bounded reads");
+  assertContextRef(captureRef);
+  const canonical = await realpath(canonicalRoot);
+  const workspace = await realpath(workspaceRoot);
+  const tip = await verifyCanonicalMain(canonical);
+  const known = record(knownBlobs);
+  const authorityRefs = ["AGENTS.md", "VERSION", "charters/charter.md", "charters/workspace-charter.md",
+    `projects/${projectId}/project.md`];
+  const authorities = await Promise.all(authorityRefs.map(async ref => {
+    try { return await project({ kind: "canonical", root: canonical, ref, maxChars: 1400, knownBlob: known[ref] }); }
+    catch { return { ref, error: "authority-read-unavailable" }; }
+  }));
+  const store = new LocalStore(resolve(process.env.PARALLEL_LOCAL_CONTEXT_STATE ?? ".parallel-state/local-context", "handoff"));
+  const context = new ContextEngine(workspace, store);
+  const [reads, reconciliation] = await Promise.all([
+    Promise.all(workspaceReads.map(async (value: unknown) => {
+      const { ref, query, revision, fromLine, toLine } = record(value);
+      try {
+        if (typeof ref !== "string") throw new Error("ref required");
+        return await context.project({ ref, query: query as string | undefined, revision: revision as string | undefined,
+          fromLine: fromLine as number | undefined, toLine: toLine as number | undefined, maxChars: 1000 });
+      } catch { return { ref: typeof ref === "string" ? ref : null, error: "read-unavailable" }; }
+    })),
+    reconcileCheckout(workspace, context, store, captureRef),
+  ]);
+  // Do not assign freshness to a captured PR/CI result.
+  return { recipe: "handoff", canonical: tip, authorities, reads, reconciliation,
+    incomplete: authorities.some(item => "error" in item || ("incomplete" in item && item.incomplete))
+      || reads.some(item => "error" in item || ("incomplete" in item && item.incomplete))
+      || reconciliation.unverified.length > 0,
+    nextSafeAction: "Review incomplete authority excerpts first. Recheck PR/CI coordinates if the capture's observation is insufficient for the next operation." };
+}
+
 async function main() {
   const path = process.argv[2];
   if (!path) throw new Error("usage: node src/context-local.ts <local request.json>");
-  const packet = process.argv[3] === "--packet";
+  const option = process.argv[3];
+  if (option !== undefined && option !== "--packet" && option !== "--handoff") throw new Error("invalid local context option");
+  const packet = option === "--packet";
   const requests: unknown = JSON.parse(await readFile(path, "utf8"));
+  if (option === "--handoff") {
+    console.log(JSON.stringify(await handoffPlan(requests)));
+    return;
+  }
   if (!Array.isArray(requests) || requests.length < 1 || requests.length > 12) throw new Error("provide 1..12 context requests");
   const results = [];
   const fragments: ContextFragment[] = [];

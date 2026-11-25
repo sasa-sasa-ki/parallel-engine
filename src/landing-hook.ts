@@ -35,13 +35,17 @@ async function main() {
   const stage = thread ? await store.get("landing-stage-" + thread).catch(() => null) as StageBudget | null : null;
   const { assessment } = await readLanding(rolloutSource(transcript), stage);
   const state = assessment.state;
+  const notification = `${state}:${assessment.landingMode}`;
   const previous = await readFile(file, "utf8").catch(() => "");
-  if (previous === state || !previous && state === "NORMAL") return;
+  if (previous === notification || !previous && state === "NORMAL") return;
   await mkdir(dirname(file), { recursive: true });
-  await writeFile(file, state, "utf8");
+  await writeFile(file, notification, "utf8");
   if (state === "NORMAL") return;
   const reasons = assessment.reasons.join(", ");
-  const message = `Safe Landing ${state} (${reasons})。${actions[state]}`;
+  const action = assessment.checkpointOnly
+    ? "新規CIや大型取得を始めず、既知の状態・未確認事項・次の操作を緊急チェックポイントへ保存する。"
+    : actions[state];
+  const message = `Safe Landing ${state} [${assessment.landingMode}] (${reasons})。${action}`;
   if (event === "PreCompact" || event === "PostCompact") console.log(JSON.stringify({ systemMessage: message }));
   else console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: message } }));
 }

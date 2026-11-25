@@ -6,6 +6,17 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ContextEngine, contextMetrics } from "../src/context.ts";
 import { BridgeProvider, SPECIALIST_PROFILE } from "../src/bridge-provider.ts";
+import { validateFinding } from "../src/specialist.ts";
+
+test("structured specialist evidence requires exact source line and quote", () => {
+  const finding = { conclusion: "timeout", evidence: [{ line: 8, quote: "E_TIMEOUT" }], uncertainty: "cause", nextCheck: "trace" };
+  const excerpt = "5: WARN stray\n8: ERROR E_TIMEOUT";
+  assert.deepEqual(validateFinding(JSON.stringify(finding), excerpt), finding);
+  for (const evidence of [[{ line: 5, quote: "E_TIMEOUT" }], [{ line: 8, quote: "E_OTHER" }],
+    [{ line: 8, quote: "E_TIMEOUT", fabricated: true }], []]) {
+    assert.throws(() => validateFinding(JSON.stringify({ ...finding, evidence }), excerpt), /specialist/);
+  }
+});
 import { createCompactTools, toolDefinitions } from "../src/compact-tools.ts";
 import { LocalStore } from "../src/store.ts";
 

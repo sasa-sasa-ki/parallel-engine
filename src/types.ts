@@ -52,9 +52,15 @@ export interface Receipt {
   durationMs: number;
   resumed?: boolean;
   inputMetricsPartial?: boolean;
+  specialist?: {
+    evidenceRef: string;
+    inputIncomplete: boolean;
+    findings: Array<{ role: Role; conclusion: string; evidence: Array<{ line: number; quote: string }>;
+      uncertainty: string; nextCheck: string }>;
+  };
 }
 export interface InferenceProvider {
-  infer(input: { prompt: string; role: Role; maxOutputChars: number }): Promise<string>;
+  infer(input: { prompt: string; role: Role; maxOutputChars: number; maxOutputTokens?: number; signal?: AbortSignal }): Promise<string>;
 }
 export interface EngineOptions {
   inferenceSlots?: number;

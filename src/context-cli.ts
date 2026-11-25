@@ -47,7 +47,9 @@ async function run([op,first,second,third,fourth]: string[]){
     }
     case "status":result=await call("delegate",{op,id:first});break;
     case "delegate": result=await call("delegate",{op:"run",ref:first,goal:second,maxChars:int(third)});break;
-    default:throw new Error("usage: context:call project|project-profile|lines|revision|delta|diagnostics|diagnostics-profile|evidence|usage|usage-status|batch|delegate|status");
+    case "delegate-profile":
+    case "delegate-dag": result=await call("delegate",{op:op==="delegate-dag"?"run-dag":"run-profile",ref:first,goal:second,query:third,maxChars:int(fourth)});break;
+    default:throw new Error("usage: context:call project|project-profile|lines|revision|delta|diagnostics|diagnostics-profile|evidence|usage|usage-status|batch|delegate|delegate-profile|delegate-dag|status");
   }
   return result;
 }

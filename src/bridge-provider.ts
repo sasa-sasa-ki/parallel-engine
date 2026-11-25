@@ -6,7 +6,7 @@ export const SPECIALIST_INSTRUCTION = "あなたはローカル技術補助担�
 
 export class BridgeProvider implements InferenceProvider {
   private readonly endpoint: URL;
-  private readonly model: string;
+  readonly modelId: string;
   private readonly token?:string;
   private readonly timeoutMs:number;
   private readonly transport:typeof fetch;
@@ -16,17 +16,20 @@ export class BridgeProvider implements InferenceProvider {
        || url.username || url.password || url.pathname!=="/" || url.search || url.hash)
       throw new Error("Bridge endpoint must be a loopback HTTP origin");
     if(!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/.test(config.model))throw new Error("explicit Bridge model required");
-    this.endpoint=url; this.model=config.model; this.token=config.token;
+    this.endpoint=url; this.modelId=config.model; this.token=config.token;
     this.timeoutMs=config.timeoutMs??60000;
     if(!Number.isInteger(this.timeoutMs)||this.timeoutMs<1000||this.timeoutMs>180000)throw new Error("invalid timeout");
     this.transport=config.transport??fetch;
   }
-  async infer({prompt,role,maxOutputChars}:{prompt:string;role:Role;maxOutputChars:number}):Promise<string> {
+  async infer({prompt,role,maxOutputChars,maxOutputTokens,signal}:Parameters<InferenceProvider["infer"]>[0]):Promise<string> {
+    if (maxOutputTokens !== undefined && (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1 || maxOutputTokens > 2048))
+      throw new Error("invalid Bridge output token limit");
+    const timeout = AbortSignal.timeout(this.timeoutMs);
     const response = await this.transport(new URL("/v1/chat/completions",this.endpoint),{
-      method:"POST",redirect:"error",signal:AbortSignal.timeout(this.timeoutMs),
+      method:"POST",redirect:"error",signal:signal ? AbortSignal.any([signal, timeout]) : timeout,
       headers:{"content-type":"application/json",...(this.token?{authorization:"Bearer "+this.token}:{})},
-      body:JSON.stringify({model:this.model,messages:[{role:"system",content:SPECIALIST_INSTRUCTION+"\n担当: "+role},{role:"user",content:prompt}],
-      stream:false,max_tokens:Math.min(2048,Math.max(128,Math.ceil(maxOutputChars*2)))})
+      body:JSON.stringify({model:this.modelId,messages:[{role:"system",content:SPECIALIST_INSTRUCTION+"\n担当: "+role},{role:"user",content:prompt}],
+      stream:false,max_tokens:maxOutputTokens ?? Math.min(2048,Math.max(128,Math.ceil(maxOutputChars*2)))})
     });
     if(!response.ok){
       // Report a bounded protocol code, not arbitrary upstream text or input.
@@ -39,7 +42,7 @@ export class BridgeProvider implements InferenceProvider {
     }
     const result=await response.json() as {model?:string;choices?:Array<{message?:{content?:unknown;tool_calls?:unknown};finish_reason?:string}>};
     const choice=result.choices?.[0];
-    if(result.model!==this.model || !choice || typeof choice.message?.content!=="string" || choice.message.tool_calls || choice.finish_reason!=="stop")
+    if(result.model!==this.modelId || !choice || typeof choice.message?.content!=="string" || choice.message.tool_calls || choice.finish_reason!=="stop")
       throw new Error("Bridge returned incomplete, mismatched or unsupported output");
     if(!choice.message.content.trim())throw new Error("Bridge returned empty output");
     return choice.message.content;

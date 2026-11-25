@@ -1,10 +1,35 @@
 import { execFile } from "node:child_process";
+import { realpath } from "node:fs/promises";
+import { join, sep } from "node:path";
 import { promisify } from "node:util";
 import { LocalStore } from "./store.ts";
 import { record } from "./usage-observation.ts";
 
 const exec = promisify(execFile);
 const id = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$/;
+
+export async function checkpointStoreRoot(root: string, sharedRoot?: string) {
+  if (!sharedRoot) return join(root, ".parallel-state");
+  const [current, shared] = await Promise.all([root, sharedRoot].map(async path => {
+    const directory = await realpath(path);
+    const [common, top] = await Promise.all([
+      git(directory, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+      git(directory, ["rev-parse", "--show-toplevel"]),
+    ]);
+    const [commonDir, worktree] = await Promise.all([realpath(common.trim()), realpath(top.trim())]);
+    if (directory !== worktree) throw new Error("checkpoint path must be a checkout root");
+    return { commonDir, worktree };
+  }));
+  if (current.commonDir !== shared.commonDir || shared.commonDir !== shared.worktree + sep + ".git")
+    throw new Error("shared checkpoint path must be the primary checkout of this repository");
+  const stateRoot = join(shared.worktree, ".parallel-state");
+  const resolved = await realpath(stateRoot).catch(error => {
+    if (error.code === "ENOENT") return stateRoot;
+    throw error;
+  });
+  if (resolved !== stateRoot) throw new Error("shared checkpoint storage must remain in the checkout");
+  return stateRoot;
+}
 
 async function git(root: string, args: string[]) {
   const { stdout } = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", root, ...args], {
@@ -58,11 +83,17 @@ function checkpointBrief(value: unknown) {
   };
 }
 
-export async function saveCheckpoint(root: string, store: LocalStore, session: string, brief: unknown) {
+export async function saveCheckpoint(root: string, store: LocalStore, session: string, brief: unknown,
+  emergency = false) {
   if (!id.test(session)) throw new Error("invalid landing session key");
   const handoff = checkpointBrief(brief);
-  const git = await gitState(root);
-  const checkpoint = { schema: "parallel-engine.landing/v1", state: "CHECKPOINTED", recordedAt: new Date().toISOString(), git, ...handoff };
+  const known = record(record(brief).knownGit);
+  const git = emergency
+    ? typeof known.branch === "string" && typeof known.head === "string" && /^[a-f0-9]{40}$/.test(known.head)
+      && typeof known.dirty === "boolean" ? { branch: known.branch.slice(0, 200), head: known.head, dirty: known.dirty } : null
+    : await gitState(root);
+  const checkpoint = { schema: "parallel-engine.landing/v1", state: "CHECKPOINTED", recordedAt: new Date().toISOString(),
+    git, ...(emergency ? { checkpointOnly: true } : {}), ...handoff };
   await store.landingCheckpoint(session, checkpoint);
   const saved = await store.get("landing-" + session);
   if (JSON.stringify(saved) !== JSON.stringify(checkpoint)) throw new Error("checkpoint readback did not match");
@@ -76,7 +107,8 @@ export async function resumeCheckpoint(root: string, store: LocalStore, session:
   const handoff = checkpointBrief(stored);
   const prior = record(stored.git);
   const git = await gitState(root);
-  const gitNeedsReview = git.head !== prior.head || git.branch !== prior.branch || git.dirty || prior.dirty !== false;
+  const gitNeedsReview = stored.checkpointOnly === true || git.head !== prior.head || git.branch !== prior.branch
+    || git.dirty || prior.dirty !== false;
   const needsReconciliation = gitNeedsReview || handoff.externalTasks.length > 0
     || !!handoff.canonical || handoff.ci.length > 0;
   return { recordedAt: stored.recordedAt, priorGit: prior, git, gitNeedsReview,

@@ -1,8 +1,7 @@
 # v-c:paralell — 専用ローカル推論プロファイル（候補）
 
 利用者の指定表記を採用する。Virtual Bridge側の正式モデルIDへの登録とは区別する。
-既存v-cの128K高速化を再利用し、重み・KV・Gatewayを複製しない。既存の作業中ブランチや本番設定を変更しない。
-初期は単一の専用system promptと明示したGateway model IDを使い、専用学習は後で分離した候補として検証する。
+既存v-cの最適化済み重みと、同じGateway内の単一workerを利用する。専用IDでは人格と会話記憶を注入せず、キャッシュscopeを分ける。候補の初期登録値は8,192、設定上限は65,536。実機品質を確認した範囲で使う。
 
 ## 役割と教育
 
@@ -18,6 +17,10 @@
 Gatewayの既存 /v1/chat/completions を明示的なloopback URLと実在モデルIDで利用。
 PARALLEL_BRIDGE_MODEL が未設定なら推論を無効化。PARALLEL_BRIDGE_URL と PARALLEL_BRIDGE_TOKEN は任意。tokenは環境からのみ。
 Gateway停止やエラー、出力途切れで他providerや有料APIに自動fallbackしない。
+
+既存 `context:call` の `delegate-profile <ref> <goal> <query>` はCPU投影から単一推論、`delegate-dag` は探索・抽出・コード解析・反証レビューの論理4役割を物理1スロットで実行する。出力の形式と、各行番号・引用の完全一致をCPUで確認する。結果は `status <task-id>`、入力原文は `evidence <evidence-id>` で読み戻せる。参照先の完全性、根拠の有無、各stepの失敗をreceiptに残す。
+
+専用プロファイルを候補Gatewayで試すときは専用loopbackポートと `--parallel-specialist` を使う。稼働中GPUの状態と既存Gatewayの待機を事前に照合し、同時推論は1で開始する。通常利用への登録は品質・資源Gateに従う。
 
 ## MCP候補
 
