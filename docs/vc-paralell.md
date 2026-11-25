@@ -18,7 +18,7 @@ Gatewayの既存 /v1/chat/completions を明示的なloopback URLと実在モデ
 PARALLEL_BRIDGE_MODEL が未設定なら推論を無効化。PARALLEL_BRIDGE_URL と PARALLEL_BRIDGE_TOKEN は任意。tokenは環境からのみ。
 Gateway停止やエラー、出力途切れで他providerや有料APIに自動fallbackしない。
 
-既存 `context:call` の `delegate-profile <ref> <goal> <query>` はCPU投影から単一推論、`delegate-dag` は探索・抽出・コード解析・反証レビューの論理4役割を物理1スロットで実行する。出力の形式と、各行番号・引用の完全一致をCPUで確認する。結果は `status <task-id>`、入力原文は `evidence <evidence-id>` で読み戻せる。参照先の完全性、根拠の有無、各stepの失敗をreceiptに残す。
+既存 `context:call` の `delegate-profile <ref> <goal> <query>` はCPU投影から単一推論、`delegate-dag` は探索・抽出・コード解析・反証レビューの論理4役割を物理1スロットで実行する。専門候補は根拠の行ID（evidenceLines）を1〜3件選び、CPUが原文から既存receipt形式の引用を復元する。未知・重複・曖昧な行IDは拒否。引用の実在は意味判断の正しさを保証しない。CPU処理で不足すると明示された場合だけ意味判断への委譲を候補とし、B/Cの実機品質ゲートと登録条件は維持する。結果は `status <task-id>`、入力原文は `evidence <evidence-id>` で読み戻せる。参照先の完全性、根拠の有無、各stepの失敗をreceiptに残す。
 
 専用プロファイルを候補Gatewayで試すときは専用loopbackポートと `--parallel-specialist` を使う。稼働中GPUの状態と既存Gatewayの待機を事前に照合し、同時推論は1で開始する。通常利用への登録は品質・資源Gateに従う。
 
