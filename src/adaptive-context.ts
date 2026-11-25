@@ -54,7 +54,7 @@ export function selectContext(value: unknown) {
   const estimatedUncachedTokens = tokens === undefined ? null : Math.ceil(tokens * (1 - (input.cachedInputPct ?? 0) / 100));
   const fitsLatency = input.latencyBudgetMs === undefined
     || (input.projectedInferenceMs !== undefined && input.projectedInferenceMs <= input.latencyBudgetMs);
-  const semanticRoute = count === 1 && input.localInferenceApproved && input.semanticDelegation && !input.cpuSufficient
+  const semanticRoute = count === 1 && input.localInferenceApproved && input.semanticDelegation && input.cpuSufficient === false
     && (estimatedUncachedTokens ?? 0) >= 3000 && fitsLatency && (input.proposedRoundTrips ?? 1) <= 2;
   let strategy: string;
   if (input.requiresOriginal || input.evidenceIncomplete) strategy = "original-range";
