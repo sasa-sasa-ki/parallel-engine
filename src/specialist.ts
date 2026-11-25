@@ -10,7 +10,7 @@ const roles: Record<Role, string> = {
   "REASON-REVIEW": "反証と未確認事項を探し、結論の妥当性を評価する。",
 };
 
-const format = '1行のJSONだけを返す。全フィールドの例 {"conclusion":"接続が失敗","evidence":[{"line":2,"quote":"E_CONN"}],"uncertainty":"原因は未確認","nextCheck":"接続先を確認"}。各文は30字以内。根拠は原文と完全に一致する短い引用1〜2件。追加のキー、説明、箇条書きは不要。';
+const format = '番号付きの資料から意味判断に必要な行を1〜3件選ぶ。1行のJSONだけを返す。例 {"conclusion":"接続が失敗","evidenceLines":[2,4],"uncertainty":"原因は未確認","nextCheck":"接続先を確認"}。行番号は資料にある整数だけを使う。原文の引用はCPUが復元するので転記しない。重大な条件や反証を省略せず、資料外の値を推測しない。';
 type Finding = Omit<NonNullable<Receipt["specialist"]>["findings"][number], "role">;
 
 export function validateFinding(raw: string, excerpt: string): Finding {
@@ -40,6 +40,42 @@ export function validateFinding(raw: string, excerpt: string): Finding {
   return { conclusion, evidence: citations, uncertainty, nextCheck };
 }
 
+/** The model selects line IDs; the CPU restores the exact quote from the projected source.
+ * Citation existence is checked here, not semantic correctness of the conclusion.
+ */
+export function validateCandidateFinding(raw: string, excerpt: string): Finding {
+  const text = raw.trim();
+  const fenced = /^```(?:json)?\r?\n([\s\S]+)\r?\n```$/i.exec(text);
+  let value: Record<string, unknown>;
+  try { value = record(JSON.parse(fenced?.[1] ?? text)); }
+  catch { throw new Error("specialist output is not JSON"); }
+  const { conclusion, uncertainty, nextCheck, evidenceLines } = value;
+  if (Object.keys(value).length !== 4 || !Array.isArray(evidenceLines)
+    || evidenceLines.length < 1 || evidenceLines.length > 3
+    || new Set(evidenceLines).size !== evidenceLines.length)
+    throw new Error("invalid specialist evidence selection");
+  const numbered = new Map<number, string>();
+  for (const row of excerpt.split("\n")) {
+    const match = /^(\d+): (.*)$/.exec(row);
+    if (match) {
+      const line = Number(match[1]);
+      if (numbered.has(line)) throw new Error("ambiguous projected line ID");
+      numbered.set(line, match[2]);
+    }
+  }
+  const evidence = evidenceLines.map((line: unknown) => {
+    if (typeof line !== "number" || !Number.isSafeInteger(line) || !numbered.has(line))
+      throw new Error("specialist selected an unknown source line");
+    const source = numbered.get(line)!;
+    // Keep the exact full line accessible through the existing evidence reference.
+    // Pick a bounded exact prefix without splitting a UTF-16 surrogate pair.
+    const quote = source.trim().slice(0, 220).replace(/[\uD800-\uDBFF]$/, "");
+    if (!quote || /[\x00-\x1f]/.test(quote)) throw new Error("specialist selected an unusable source line");
+    return { line, quote };
+  });
+  return validateFinding(JSON.stringify({ conclusion, evidence, uncertainty, nextCheck }), excerpt);
+}
+
 export async function runSpecialist(input: {
   id: string; goal: string; provider: InferenceProvider; store: LocalStore; dag: boolean;
   source: { excerpt: string; evidenceRef: string; incomplete: boolean };
@@ -51,7 +87,7 @@ export async function runSpecialist(input: {
   const engine = new ParallelEngine({
     inferenceSlots: 1, logicalAgents: 4, profileTokens: true,
     provider: { infer: async request => {
-      const finding = validateFinding(await input.provider.infer({ ...request, maxOutputTokens: 384 }), source.excerpt);
+      const finding = validateCandidateFinding(await input.provider.infer({ ...request, maxOutputTokens: 384 }), source.excerpt);
       const checked = JSON.stringify(finding);
       if (checked.length > request.maxOutputChars) throw new Error("validated specialist finding exceeds the output budget");
       return checked;
