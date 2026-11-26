@@ -16,7 +16,7 @@ function int(value:string|undefined):number|undefined {
   if(!/^\d+$/.test(value))throw new Error("integer required");
   return Number(value);
 }
-async function run([op,first,second,third,fourth]: string[]){
+async function run([op,first,second,third,fourth,fifth,...rest]: string[]){
   let result:unknown;
   switch(op){
     case "project":
@@ -48,7 +48,11 @@ async function run([op,first,second,third,fourth]: string[]){
     case "status":result=await call("delegate",{op,id:first});break;
     case "delegate": result=await call("delegate",{op:"run",ref:first,goal:second,maxChars:int(third)});break;
     case "delegate-profile":
-    case "delegate-dag": result=await call("delegate",{op:op==="delegate-dag"?"run-dag":"run-profile",ref:first,goal:second,query:third,maxChars:int(fourth)});break;
+    case "delegate-dag": {
+      if(rest.length || (fifth!==undefined && Buffer.byteLength(fifth)>160))throw new Error("invalid specialist roles");
+      const roles=fifth===undefined?undefined:JSON.parse(fifth);
+      result=await call("delegate",{op:op==="delegate-dag"?"run-dag":"run-profile",ref:first,goal:second,query:third,maxChars:int(fourth),roles});break;
+    }
     default:throw new Error("usage: context:call project|project-profile|lines|revision|delta|diagnostics|diagnostics-profile|evidence|usage|usage-status|batch|delegate|delegate-profile|delegate-dag|status");
   }
   return result;

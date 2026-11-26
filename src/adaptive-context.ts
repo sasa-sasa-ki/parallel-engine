@@ -1,3 +1,5 @@
+import { specialistInferenceDeadlineMs, specialistRoles, type Role } from "./types.ts";
+
 const taskKinds = ["dialogue", "research", "canonical", "design", "implementation", "fix", "review", "handoff"] as const;
 type Task = typeof taskKinds[number];
 const costLimits = new Map<string, number>([
@@ -20,6 +22,7 @@ type Signals = {
   semanticDelegation?: boolean;
   cpuSufficient?: boolean;
   semanticRoles?: number;
+  independentRoles?: Role[];
   cachedInputPct?: number;
   proposedRoundTrips?: number;
   projectedInferenceMs?: number;
@@ -36,6 +39,13 @@ export function selectContext(value: unknown) {
     || (tokens !== undefined && (!Number.isSafeInteger(tokens) || tokens < 0))) throw new Error("invalid context measurements");
   for (const key of Object.keys(input)) {
     if (["task", "sources", "estimatedSourceTokens"].includes(key)) continue;
+    if (key === "independentRoles") {
+      const roles = input.independentRoles;
+      if (!Array.isArray(roles) || roles.length < 1 || roles.length > 2
+        || new Set(roles).size !== roles.length || roles.some(role => !specialistRoles.includes(role)))
+        throw new Error("invalid independent specialist roles");
+      continue;
+    }
     const maximum = costLimits.get(key);
     if (maximum !== undefined) {
       const n = (input as unknown as Record<string, unknown>)[key];
@@ -52,19 +62,26 @@ export function selectContext(value: unknown) {
     ...(authority ? ["current-canonical-entry", "collaboration-charter"] : []),
     ...(input.workspaceApplies ? ["workspace-charter"] : [])];
   const estimatedUncachedTokens = tokens === undefined ? null : Math.ceil(tokens * (1 - (input.cachedInputPct ?? 0) / 100));
-  const fitsLatency = input.latencyBudgetMs === undefined
-    || (input.projectedInferenceMs !== undefined && input.projectedInferenceMs <= input.latencyBudgetMs);
+  const latency = input.projectedInferenceMs;
+  const latencyBudget = input.latencyBudgetMs;
+  const knownLatency = latency !== undefined && latency > 0;
+  const fitsLatency = knownLatency ? latency <= Math.min(latencyBudget ?? Infinity, specialistInferenceDeadlineMs)
+    : latencyBudget === undefined;
+  const roles: Role[] = input.independentRoles ?? ["STANDARD"];
+  const roundTrips = input.proposedRoundTrips ?? roles.length;
+  const dag = roles.length === 2 && roundTrips === 2 && knownLatency && latencyBudget !== undefined && fitsLatency;
   const semanticRoute = count === 1 && input.localInferenceApproved && input.semanticDelegation && input.cpuSufficient === false
-    && (estimatedUncachedTokens ?? 0) >= 3000 && fitsLatency && (input.proposedRoundTrips ?? 1) <= 2;
+    && tokens !== undefined && tokens > 0 && tokens <= 8192 && fitsLatency && roundTrips >= 1 && roundTrips <= 2;
   let strategy: string;
   if (input.requiresOriginal || input.evidenceIncomplete) strategy = "original-range";
   else if (input.dependentReads) strategy = "workflow-recipe";
   else if (input.retainedRevision && count === 1) strategy = input.needChanges ? "delta" : "revision";
   else if (count > 1) strategy = "batch";
-  else if (semanticRoute) strategy = (input.semanticRoles ?? 1) >= 4 ? "local-dag" : "local-inference";
+  else if (semanticRoute) strategy = dag ? "local-dag" : "local-inference";
   else if (count || authority || input.task !== "dialogue") strategy = "local-projection";
   else strategy = "direct";
   return { strategy, required, advisory: true,
     ...(input.cachedInputPct === undefined ? {} : { estimatedUncachedTokens }),
+    ...(strategy === "local-dag" ? { roles } : strategy === "local-inference" ? { roles: roles.slice(0, 1) } : {}),
     ...(strategy === "batch" ? { maxReadsPerCall: 4 } : {}) };
 }
