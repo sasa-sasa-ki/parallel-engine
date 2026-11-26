@@ -5,12 +5,12 @@ import { ParallelEngine } from "./engine.ts";
 import { LocalStore } from "./store.ts";
 import { limit } from "./compress.ts";
 import { compressionMetrics } from "./token-profiler.ts";
-import type { InferenceProvider, Receipt } from "./types.ts";
-import { runSpecialist } from "./specialist.ts";
+import { specialistRoles, type InferenceProvider, type Receipt } from "./types.ts";
+import { runSpecialist, selectSpecialistRoles } from "./specialist.ts";
 
 export const toolDefinitions = [
   {name:"context",description:"Local read-only projection, revision or evidence lookup. Usage reads an explicitly published numeric snapshot.",inputSchema:{type:"object",properties:{op:{enum:["project","delta","compact","evidence","usage"]},ref:{type:"string"},query:{type:"string"},revision:{type:"string"},fromLine:{type:"integer"},toLine:{type:"integer"},text:{type:"string"},maxChars:{type:"integer"},id:{type:"string"},offset:{type:"integer"},count:{type:"integer"},profile:{type:"boolean"}},required:["op"],additionalProperties:false}},
-  {name:"delegate",description:"Run bounded local read-only analysis or inspect its compact receipt.",inputSchema:{type:"object",properties:{op:{enum:["run","run-profile","run-dag","status"]},ref:{type:"string"},goal:{type:"string"},query:{type:"string"},id:{type:"string"},maxChars:{type:"integer"},profile:{type:"boolean"}},required:["op"],additionalProperties:false}}
+  {name:"delegate",description:"Run bounded local read-only analysis or inspect its compact receipt.",inputSchema:{type:"object",properties:{op:{enum:["run","run-profile","run-dag","status"]},ref:{type:"string"},goal:{type:"string"},query:{type:"string"},id:{type:"string"},maxChars:{type:"integer"},profile:{type:"boolean"},roles:{type:"array",items:{enum:specialistRoles},minItems:1,maxItems:2,uniqueItems:true,description:"Choose one role, or explicitly name two independent roles for run-dag."}},required:["op"],additionalProperties:false}}
 ];
 
 export function createCompactTools(root:string,store=new LocalStore(),provider:InferenceProvider|undefined=configuredBridge()){
@@ -34,14 +34,17 @@ export function createCompactTools(root:string,store=new LocalStore(),provider:I
         const record=await store.get("task-"+id) as {status:string;receipt?:Receipt};
         return record.receipt?projection(record.receipt):{id,status:record.status};
       }
-      if (args.op === "run-profile" || args.op === "run-dag") {
-        if (!(provider instanceof BridgeProvider) || provider.modelId !== SPECIALIST_PROFILE)
-          throw new Error("v-c:paralell is not configured");
+      const specialist = provider instanceof BridgeProvider && provider.modelId === SPECIALIST_PROFILE ? provider : undefined;
+      const legacyRun = args.op === "run";
+      if (args.op === "run-profile" || args.op === "run-dag" || (legacyRun && specialist)) {
+        if (!specialist) throw new Error("v-c:paralell is not configured");
         if (busy) throw new Error("local specialist busy; retry after current task");
         const ref = requiredString(args.ref, "ref", 300);
         const goal = requiredString(args.goal, "goal", 2000);
-        const query = requiredString(args.query, "query", 300);
-        const maxChars = optionalInteger(args.maxChars) ?? 1800;
+        const query = legacyRun ? optionalString(args.query, 300) : requiredString(args.query, "query", 300);
+        const maxChars = optionalInteger(args.maxChars) ?? (legacyRun ? 1200 : 1800);
+        const dag = args.op === "run-dag";
+        const roles = selectSpecialistRoles(args.roles, dag);
         if (maxChars < 200 || maxChars > 4000) throw new Error("maxChars must be 200..4000");
         busy = true;
         try {
@@ -50,7 +53,7 @@ export function createCompactTools(root:string,store=new LocalStore(),provider:I
             || source.incomplete === undefined) throw new Error("source projection unavailable");
           return projection(await runSpecialist({ id: randomUUID(), goal, store, source: {
             excerpt: source.excerpt, evidenceRef: source.evidenceRef, incomplete: source.incomplete,
-          }, provider, dag: args.op === "run-dag" }));
+          }, provider: specialist, dag, roles, legacySummary: legacyRun ? true : undefined }));
         } finally { busy = false; }
       }
       if(args.op==="run"){
@@ -89,6 +92,8 @@ function optionalInteger(value:unknown):number|undefined{
 function projection(receipt:Receipt){
   return {id:receipt.packetId,status:receipt.status,
     ...(receipt.specialist ? { specialist: receipt.specialist,
+      ...(receipt.specialist.legacySummary ? { summary: limit(
+        receipt.specialist.findings.map(finding => finding.conclusion).join("\n") || receipt.summary, 4100) } : {}),
       errors: receipt.steps.filter(step => !step.ok).map(step => ({ step: step.id, reason: step.error })) }
       : { summary:limit(receipt.summary,4100) }), failed:receipt.failed,
     evidenceIds:receipt.evidenceIds,estimatedReturnedTokens:receipt.estimatedReturnedTokens,tokenEstimateMethod:receipt.tokenEstimateMethod,durationMs:receipt.durationMs,

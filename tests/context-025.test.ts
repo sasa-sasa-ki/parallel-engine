@@ -65,11 +65,28 @@ test("adaptive decision prioritizes missing evidence and preserves applicable au
   assert.ok(authority.required.includes("workspace-charter"));
   assert.ok(authority.required.includes("counterevidence"));
   assert.equal(selectContext({ task: "review", sources: 1, estimatedSourceTokens: 9000, semanticDelegation: true }).strategy, "local-projection");
-  const candidate = { task: "review", sources: 1, estimatedSourceTokens: 9000, semanticDelegation: true, localInferenceApproved: true };
+  const candidate = { task: "review", sources: 1, estimatedSourceTokens: 600, semanticDelegation: true, localInferenceApproved: true, cpuSufficient: false };
+  const { cpuSufficient: _cpu, ...unknownCpu } = candidate;
+  assert.equal(selectContext(unknownCpu).strategy, "local-projection");
   assert.equal(selectContext(candidate).strategy, "local-inference");
-  assert.equal(selectContext({ ...candidate, semanticRoles: 4 }).strategy, "local-dag");
-  for (const limit of [{ cpuSufficient: true }, { cachedInputPct: 90 }, { latencyBudgetMs: 1000, projectedInferenceMs: 1500 },
-    { proposedRoundTrips: 3 }]) assert.equal(selectContext({ ...candidate, ...limit }).strategy, "local-projection");
+  assert.deepEqual(selectContext({ ...candidate, semanticRoles: 4 }).roles, ["STANDARD"]);
+  const independentRoles = ["CODING-SPECIALIST", "REASON-REVIEW"];
+  assert.deepEqual(selectContext({ ...candidate, independentRoles }).roles, ["CODING-SPECIALIST"]);
+  const dag = { ...candidate, independentRoles, projectedInferenceMs: 600, latencyBudgetMs: 1000 };
+  assert.equal(selectContext(dag).strategy, "local-dag");
+  assert.deepEqual(selectContext(dag).roles, independentRoles);
+  assert.equal(selectContext({ ...dag, proposedRoundTrips: 1 }).strategy, "local-inference");
+  assert.equal(selectContext({ ...candidate, cachedInputPct: 90 }).estimatedUncachedTokens, 60);
+  const { estimatedSourceTokens: _tokens, ...unknownTokens } = candidate;
+  assert.equal(selectContext({ ...unknownTokens, cachedInputPct: 90 }).estimatedUncachedTokens, null);
+  assert.equal(selectContext(unknownTokens).strategy, "local-projection");
+  for (const limit of [{ cpuSufficient: true }, { estimatedSourceTokens: 8193, cachedInputPct: 90 },
+    { latencyBudgetMs: 1000 }, { latencyBudgetMs: 1000, projectedInferenceMs: 0 },
+    { latencyBudgetMs: 1000, projectedInferenceMs: 1500 }, { projectedInferenceMs: 45_001 },
+    { proposedRoundTrips: 0 }, { proposedRoundTrips: 3 }]) {
+    assert.equal(selectContext({ ...candidate, ...limit }).strategy, "local-projection");
+  }
+  assert.throws(() => selectContext({ ...candidate, independentRoles: ["FAST", "FAST"] }));
   assert.throws(() => selectContext({ task: "dialogue", sources: null }));
 });
 

@@ -1,5 +1,7 @@
 export type StepKind = "extract" | "infer" | "merge";
 export type Role = "FAST" | "STANDARD" | "CODING-SPECIALIST" | "REASON-REVIEW";
+export const specialistRoles = ["FAST", "STANDARD", "CODING-SPECIALIST", "REASON-REVIEW"] as const satisfies readonly Role[];
+export const specialistInferenceDeadlineMs = 45_000;
 
 export interface StepSpec {
   id: string;
@@ -55,8 +57,19 @@ export interface Receipt {
   specialist?: {
     evidenceRef: string;
     inputIncomplete: boolean;
+    protocol?: "line-judgment-v1";
+    roles?: Role[];
+    semanticValidation?: "unverified";
+    legacySummary?: true;
+    inference?: {
+      requests: number;
+      promptBytes: number;
+      estimatedPromptTokens: number;
+      tokenEstimateMethod: "language-aware-uncalibrated-v1";
+      measuredTokens: null;
+    };
     findings: Array<{ role: Role; conclusion: string; evidence: Array<{ line: number; quote: string }>;
-      uncertainty: string; nextCheck: string }>;
+      uncertainty: string; nextCheck: string; judgment?: "supported" | "insufficient"; candidateLines?: number[] }>;
   };
 }
 export interface InferenceProvider {
