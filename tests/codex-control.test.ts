@@ -20,11 +20,47 @@ test("CLI receipt uses completed JSONL only and retains zero cache", () => {
   ].map(value=>JSON.stringify(value)).join("\n");
   assert.deepEqual(summarizeReadOnly(lines, 0, false), {
     status:"completed",modelRequested:"gpt-6.2-sol",effortRequested:"high",scope:"read-only",
-    answer:"0.3.0",usage:{inputTokens:100,cachedInputTokens:0,outputTokens:3},
+    answer:"0.3.0",answerTruncated:false,usage:{inputTokens:100,cachedInputTokens:0,outputTokens:3},
   });
-  assert.equal(summarizeReadOnly(lines, null, true).answer, null);
-  assert.equal(summarizeReadOnly(lines, 1, false).status,"failed");
-  assert.equal(summarizeReadOnly(lines.split("\n")[0],0,false).status,"failed");
+});
+
+test("CLI receipt reports truncation without splitting a surrogate pair", () => {
+  const prefix = "x".repeat(2398);
+  const emoji = "\u{1F600}";
+  const exact = prefix + emoji;
+  for (const [input, expected, truncated] of [
+    [exact, exact, false],
+    [exact + "x", exact, true],
+    [prefix + "x" + emoji, prefix + "x", true],
+  ] as const) {
+    const lines = [
+      JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: input } }),
+      JSON.stringify({ type: "turn.completed" }),
+    ].join("\n");
+    const result = summarizeReadOnly(lines, 0, false);
+    assert.equal(result.status, "completed");
+    assert.equal(result.answer, expected);
+    assert.equal(result.answerTruncated, truncated);
+  }
+});
+
+test("CLI receipt suppresses answers and truncation on failure or timeout", () => {
+  const longMessage = JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "x".repeat(2401) } });
+  const emptyMessage = JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "" } });
+  const completion = JSON.stringify({ type: "turn.completed" });
+  const lines = [longMessage, completion].join("\n");
+  for (const [stdout, exitCode, timedOut, status] of [
+    [lines, null, true, "timeout"],
+    [lines, 1, false, "failed"],
+    [longMessage, 0, false, "failed"],
+    [[lines, JSON.stringify({ type: "turn.failed" })].join("\n"), 0, false, "failed"],
+    [[emptyMessage, completion].join("\n"), 0, false, "failed"],
+  ] as const) {
+    const result = summarizeReadOnly(stdout, exitCode, timedOut);
+    assert.equal(result.status, status);
+    assert.equal(result.answer, null);
+    assert.equal(result.answerTruncated, false);
+  }
 });
 
 test("specialist selects verified line IDs; CPU restores exact original quotes", () => {

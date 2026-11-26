@@ -21,7 +21,7 @@ export function summarizeReadOnly(stdout: string, exitCode: number | null, timed
       const event = JSON.parse(line);
       if (event.type === "turn.failed" || event.type === "error") failed = true;
       if (event.type === "item.completed" && event.item?.type === "agent_message"
-        && typeof event.item.text === "string") answer = event.item.text.slice(0, 2400);
+        && typeof event.item.text === "string") answer = event.item.text;
       if (event.type === "turn.completed") {
         completed = true;
         const { input_tokens, cached_input_tokens, output_tokens } = event.usage ?? {};
@@ -31,9 +31,19 @@ export function summarizeReadOnly(stdout: string, exitCode: number | null, timed
       }
     } catch { /* Non-event diagnostics and partial JSONL are not returned. */ }
   }
-  return { status: timedOut ? "timeout" : exitCode === 0 && completed && !failed && answer ? "completed" : "failed",
+  const status = timedOut ? "timeout" : exitCode === 0 && completed && !failed && answer ? "completed" : "failed";
+  if (status !== "completed") answer = null;
+
+  const answerLimit = 2400;
+  const answerTruncated = answer !== null && answer.length > answerLimit;
+  if (answer !== null && answerTruncated) {
+    const splitsSurrogatePair = /[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(answer.slice(answerLimit - 1, answerLimit + 1));
+    answer = answer.slice(0, splitsSurrogatePair ? answerLimit - 1 : answerLimit);
+  }
+
+  return { status,
     modelRequested: "gpt-6.2-sol", effortRequested: "high", scope: "read-only",
-    answer: exitCode === 0 && completed && !failed && !timedOut ? answer : null, usage };
+    answer, answerTruncated, usage };
 }
 
 export function runReadOnly(executable: string, prompt: string) {
