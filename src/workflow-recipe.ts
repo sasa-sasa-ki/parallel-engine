@@ -43,16 +43,21 @@ export async function runRecipe(context: ContextEngine, store: LocalStore, name:
     throw new Error("unknown read-only recipe");
   const reads = parseReads(input, name);
   const actions: RecipeAction[] = [];
-  const sources = new Map<number, string>();
+  const sources = new Map<string, string>();
+  const loads = new Map<string, string>();
   const results = new Map<number, object>();
   const add = (id: string, action: () => Promise<void>, dependsOn?: string[]) => {
     actions.push({ id, dependsOn, run: action });
   };
   for (const [index, read] of reads.entries()) {
-    const load = `read-${index}`;
-    add(load, async () => { sources.set(index, await context.read(read.ref)); });
+    let load = loads.get(read.ref);
+    if (!load) {
+      load = `read-${index}`;
+      loads.set(read.ref, load);
+      add(load, async () => { sources.set(read.ref, await context.read(read.ref)); });
+    }
     add(`evaluate-${index}`, async () => {
-      const source = sources.get(index)!;
+      const source = sources.get(read.ref)!;
       if (name === "classify-log") {
         const id = evidenceId(source);
         await store.evidence(id, source);

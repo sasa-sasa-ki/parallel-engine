@@ -49,12 +49,12 @@ async function run([op,first,second,third,fourth]: string[]){
     case "delegate": result=await call("delegate",{op:"run",ref:first,goal:second,maxChars:int(third)});break;
     case "delegate-profile":
     case "delegate-dag": result=await call("delegate",{op:op==="delegate-dag"?"run-dag":"run-profile",ref:first,goal:second,query:third,maxChars:int(fourth)});break;
-    default:throw new Error("usage: context:call project|project-profile|lines|revision|delta|diagnostics|diagnostics-profile|evidence|usage|usage-status|batch|delegate|delegate-profile|delegate-dag|status");
+    default:throw new Error("usage: context:call project|project-profile|lines|revision|delta|diagnostics|diagnostics-profile|evidence|usage|usage-status|batch|batch-compact|delegate|delegate-profile|delegate-dag|status");
   }
   return result;
 }
 
-async function batch(input: string | undefined) {
+async function batch(input: string | undefined, compact = false) {
   if (!input || Buffer.byteLength(input) > 4000) throw new Error("batch requires a single bounded JSON argument");
   let operations: unknown;
   try { operations = JSON.parse(input); } catch { throw new Error("invalid batch JSON"); }
@@ -71,7 +71,15 @@ async function batch(input: string | undefined) {
   }
   const results = [];
   for (const args of operations) {
-    try { results.push({ result: await run(args) }); }
+    try {
+      let result = await run(args);
+      // Compact mode omits only optional measurement metadata, never evidence or results.
+      if (compact && args[0] !== "project-profile" && result && typeof result === "object" && !Array.isArray(result)) {
+        const { sourceMetrics, returnedMetrics, ...content } = result as Record<string, unknown>;
+        result = content;
+      }
+      results.push({ result });
+    }
     catch { results.push({ error: "read-unavailable" }); }
   }
   return { results };
@@ -92,8 +100,9 @@ async function main() {
     console.log(JSON.stringify(selectContext(JSON.parse(args[1]))));
     return;
   }
-  if (args[0] === "batch" && args.length !== 2) throw new Error("batch accepts one JSON argument");
-  const result = args[0] === "batch" ? await batch(args[1]) : await run(args);
+  const isBatch = args[0] === "batch" || args[0] === "batch-compact";
+  if (isBatch && args.length !== 2) throw new Error("batch accepts one JSON argument");
+  const result = isBatch ? await batch(args[1], args[0] === "batch-compact") : await run(args);
   console.log(JSON.stringify(result));
   if(result && typeof result==="object" && "status" in result && result.status==="failed")process.exitCode=2;
 }

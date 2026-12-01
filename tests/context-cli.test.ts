@@ -49,6 +49,40 @@ test("workspace CLI reads local references and preserves evidence without extern
   assert.equal(results[0].result.unchanged, false);
   assert.deepEqual(results[1], {error: "read-unavailable"});
   assert.match(results[2].result.excerpt, /承認待ち/);
+  const compactInput = JSON.stringify([
+    ["project", "log.txt", "承認待ち", "300"],
+    ["project-profile", "log.txt", "承認待ち", "300"],
+    ["lines", "log.txt", "201", "201"],
+    ["project", "../log.txt", "ERROR"],
+  ]);
+  const normalBatch = run("batch", compactInput);
+  const compactBatch = run("batch-compact", compactInput);
+  assert.equal(normalBatch.status, 0, normalBatch.stderr);
+  assert.equal(compactBatch.status, 0, compactBatch.stderr);
+  const full = JSON.parse(normalBatch.stdout);
+  const shorter = JSON.parse(compactBatch.stdout);
+  const expected = structuredClone(full);
+  for (const index of [0, 2]) {
+    assert.ok(expected.results[index].result.sourceMetrics);
+    delete expected.results[index].result.sourceMetrics;
+    delete expected.results[index].result.returnedMetrics;
+  }
+  assert.deepEqual(shorter, expected);
+  assert.ok(shorter.results[1].result.compression);
+  assert.equal(JSON.parse(run("evidence", shorter.results[0].result.evidenceRef, "0", "5000").stdout).text,
+    log.replace("ERROR file.ts:42", "状態は承認待ち"));
+  const fullBytes = Buffer.byteLength(normalBatch.stdout);
+  const compactBytes = Buffer.byteLength(compactBatch.stdout);
+  assert.ok(compactBytes < fullBytes);
+  t.diagnostic(`batch payload: ${fullBytes} -> ${compactBytes} bytes`);
+  const deltaInput = JSON.stringify([
+    ["revision", "log.txt", projected.revision],
+    ["delta", "log.txt", projected.revision],
+    ["delta", "log.txt", "a".repeat(64)],
+  ]);
+  assert.deepEqual(JSON.parse(run("batch-compact", deltaInput).stdout), JSON.parse(run("batch", deltaInput).stdout));
+  assert.notEqual(run("batch-compact", JSON.stringify([["delegate", "log.txt", "review"]])).status, 0);
+  assert.notEqual(run("batch-compact", JSON.stringify([["project", "log.txt", "ERROR", "1601"]])).status, 0);
   assert.notEqual(run("batch", JSON.stringify([["delegate", "log.txt", "review"]])).status, 0);
   assert.notEqual(run("batch", JSON.stringify([["project", "log.txt", "ERROR", "1601"]])).status, 0);
   assert.notEqual(run("project","../log.txt","ERROR").status,0);
