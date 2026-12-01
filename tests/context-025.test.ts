@@ -13,6 +13,7 @@ import { assessLanding } from "../src/safe-landing.ts";
 import { emptyUsage } from "../src/usage-observation.ts";
 import { observationForChat } from "../src/published-observation.ts";
 import { rolloutThreadId } from "../src/rollout-observation.ts";
+import { runRecipe } from "../src/workflow-recipe.ts";
 
 const cli = fileURLToPath(new URL("../src/context-cli.ts", import.meta.url));
 test("workflow uses retained revision, delta or local projection, and preserves independent success", async () => {
@@ -48,6 +49,78 @@ test("workflow uses retained revision, delta or local projection, and preserves 
     assert.deepEqual(diagnostic.items[0].categories, { error: 1, warning: 2 });
     assert.match(diagnostic.items[0].excerpt, /×2/);
     assert.match(call("evidence", diagnostic.items[0].evidenceRef).text, /ERROR stop/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("workflow shares one read across independent revision evaluations", async () => {
+  const root = await mkdtemp(join(tmpdir(), "recipe-shared-read-"));
+  const store = new LocalStore(join(root, ".parallel-state", "context"));
+  const context = new ContextEngine(root, store);
+  try {
+    await writeFile(join(root, "shared.md"), "alpha first\nstate=old\n");
+    const old = await context.project({ ref: "shared.md" });
+    await writeFile(join(root, "shared.md"), "alpha first\nbeta second\n");
+    const current = await context.project({ ref: "shared.md" });
+    const reads = new Map<string, number>();
+    const read = context.read.bind(context);
+    context.read = async ref => {
+      reads.set(ref, (reads.get(ref) ?? 0) + 1);
+      return read(ref);
+    };
+    const result = await runRecipe(context, store, "revision-delta", JSON.stringify([
+      { ref: "shared.md", knownRevision: current.revision, query: "alpha" },
+      { ref: "shared.md", knownRevision: current.revision, query: "beta" },
+      { ref: "shared.md", knownRevision: old.revision, query: "beta" },
+    ]));
+    assert.equal(reads.get("shared.md"), 1);
+    assert.equal(result.status, "completed");
+    assert.equal(result.items[0].unchanged, true);
+    assert.equal(result.items[1].unchanged, true);
+    assert.equal(result.items[2].unchanged, false);
+    assert.equal(result.items[2].baseAvailable, true);
+    assert.equal(result.items[2].excerpt, "beta second");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("workflow retries shared reads per recipe while preserving independent success", async () => {
+  const root = await mkdtemp(join(tmpdir(), "recipe-shared-read-"));
+  const store = new LocalStore(join(root, ".parallel-state", "context"));
+  const context = new ContextEngine(root, store);
+  const reads = new Map<string, number>();
+  const read = context.read.bind(context);
+  context.read = async ref => {
+    reads.set(ref, (reads.get(ref) ?? 0) + 1);
+    return read(ref);
+  };
+  try {
+    await writeFile(join(root, "shared.md"), "alpha first\nbeta second\n");
+    const result = await runRecipe(context, store, "select-files", JSON.stringify([
+      { ref: "shared.md", query: "alpha" },
+      { ref: "missing.md", query: "missing" },
+      { ref: "shared.md", query: "beta" },
+      { ref: "missing.md", query: "still missing" },
+    ]));
+    assert.equal(reads.get("shared.md"), 1);
+    assert.equal(reads.get("missing.md"), 1);
+    assert.equal(result.status, "partial");
+    assert.match(result.items[0].excerpt, /alpha first/);
+    assert.deepEqual(result.items[1], { ref: "missing.md", error: "read-unavailable" });
+    assert.match(result.items[2].excerpt, /beta second/);
+    assert.deepEqual(result.items[3], { ref: "missing.md", error: "read-unavailable" });
+    assert.equal(result.items[0].evidenceRef, result.items[2].evidenceRef);
+    const retried = await runRecipe(context, store, "select-files", JSON.stringify([
+      { ref: "missing.md" },
+      { ref: "shared.md", query: "alpha" },
+    ]));
+    assert.equal(reads.get("shared.md"), 2);
+    assert.equal(reads.get("missing.md"), 2);
+    assert.equal(retried.status, "partial");
+    assert.deepEqual(retried.items[0], { ref: "missing.md", error: "read-unavailable" });
+    assert.match(retried.items[1].excerpt, /alpha first/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -21,6 +21,7 @@
 - usage — 本人が公開した1件の数値スナップショット。引数なし
 - usage-status — 本人が公開したCodex観測。引数なし。未公開は `{"observation":null}`
 - batch — 最大4件のproject、project-profile、lines、revision、deltaをJSON配列の1引数として指定。各抜粋は1600文字まで
+- batch-compact — 同じ入力・上限・順序・根拠・エラーを維持し、非profile結果からsourceMetrics/returnedMetricsのみ省略。計測時はbatchまたはproject-profileを使う。recipe内の同一ref読取は一度だけ共有し、次のrecipe呼出しでは再取得する。
 - status <id>
 - delegate <相対ref> <goal> [maxChars] — Gatewayが明示設定され、並行GPU作業に支障がない場合のみ
 
