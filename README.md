@@ -1,5 +1,16 @@
 # Parallel Engine
 
+## 0.3.0 最小実用版（2026-12-01）
+
+通常チャットと作業場の既存接続で、CPUによる局所抽出・根拠の再取得・リビジョン確認・適応選択・残量公開状態の5操作を実機で確認した。通常の作業はCPU優先とし、判断はHighに残す。
+
+- 通常チャット：Workspace App の `project.run` で `context:call` を呼び、必要な範囲だけ抽出する。根拠不足時は `evidence` で原文を取得する。[接続手順](docs/chatgpt-connection.md)
+- Codex：工程切替で利用枠を確認し、短い独立作業に分ける。Business委任は作業場の既存 `codex-switch/codex-business.mjs` を利用し、アカウントと残量を前後確認する。Parallel Engine本体から自動起動しない。複数チャットで枠を共有するため、同時実行数は必要に応じて抑制する。
+- Soft Landing：`node src/landing-cli.ts resume token-030-current` で既存の保存点を読み戻せる。新規の保存・復旧手順は [運用手順](docs/safe-landing.md)。
+- CPU抽出の15課題比較：15/15合格、対象payload削減中央値93.86%、High総tokens49.0%減（試験条件内のみ）。[測定条件](benchmarks/practice-results-030.md)
+
+**適用範囲**：この最小版は既存のCPU経路と手動チェックポイントを利用する。専用v-cの本番登録、未統合の専門推論候補、本人によるhook信頼承認、選択セッションの明示公開、専用Pluginの全操作・GUI実機確認、通常ChatとCodex共通枠の実消費は残課題。公開されていない残量を推測せず、追加課金・GPU起動・信頼設定変更を自動で行わない。旧記録中の候補・未検証表記は当時の状態を示す。
+
 作業場直下の独立したローカル実行基盤。GPT-6 Highの判断を維持し、入力の大きい検査・資料整理・LLM委譲を必要に応じてローカル処理し、短い結果と参照可能な証拠を返す。
 
 - **正本**: https://github.com/sasa-sasa-ki/memorizer-data/blob/main/projects/token-compression/project.md
